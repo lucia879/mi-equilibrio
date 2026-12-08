@@ -1,12 +1,17 @@
-const CACHE_VERSION = "mec-v4";
+const CACHE_VERSION = "mec-v7";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
   "./manifest.json",
   "./css/styles.css",
+  "./js/db.js",
+  "./js/crypto.js",
+  "./js/auth.js",
   "./js/storage.js",
   "./js/ui.js",
   "./js/router.js",
+  "./js/views/lock.js",
+  "./js/views/privacidad.js",
   "./js/app.js",
   "./js/data/recipes.js",
   "./js/data/exercises.js",

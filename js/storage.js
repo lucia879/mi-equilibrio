@@ -1,9 +1,20 @@
-// Capa de persistencia local (localStorage). Todo vive en el dispositivo:
-// no se envía nada a ningún servidor. Exportar/Importar permite mover los
-// datos a otro dispositivo o guardarlos como copia de seguridad.
+// Capa de persistencia local: IndexedDB con cifrado real (AES-GCM, ver
+// crypto.js/auth.js), no localStorage sin cifrar. Todo vive en el
+// dispositivo: no se envía nada a ningún servidor.
+//
+// Funcionamiento: tras desbloquear la app (Face ID o contraseña, ver
+// auth.js), `hydrate()` descifra todos los registros guardados y los deja
+// en `cache` (en memoria, en claro) para que el resto del código los lea de
+// forma síncrona, exactamente igual que antes con localStorage. Cada
+// cambio (`writeRaw`) actualiza la caché al instante y, en paralelo, cifra
+// y persiste el dato en IndexedDB. Al bloquear la app, `clearCache()` borra
+// esta copia en claro de la memoria.
 
 const DB_PREFIX = "mec_";
 const DB_VERSION = 1;
+
+let cache = {};
+let hydrated = false;
 
 const KEYS = {
   profile: "profile",
@@ -36,22 +47,121 @@ const KEYS = {
 };
 
 function readRaw(key) {
-  try {
-    const raw = localStorage.getItem(DB_PREFIX + key);
-    return raw ? JSON.parse(raw) : null;
-  } catch (e) {
-    console.warn("Error leyendo", key, e);
-    return null;
-  }
+  return Object.prototype.hasOwnProperty.call(cache, key) ? cache[key] : null;
 }
 
 function writeRaw(key, value) {
-  try {
-    localStorage.setItem(DB_PREFIX + key, JSON.stringify(value));
-    emit(key, value);
-  } catch (e) {
-    console.warn("Error guardando", key, e);
+  cache[key] = value;
+  emit(key, value);
+  persistAsync(key, value);
+}
+
+// Cifra y guarda en IndexedDB en segundo plano. No bloquea la interfaz: si
+// falla (por ejemplo la app se bloqueó justo en ese instante), se avisa por
+// consola y, si existe, con un toast — pero la copia en memoria (`cache`)
+// ya tiene el dato, así que la sesión actual no lo pierde.
+function persistAsync(key, value) {
+  if (!window.Auth || !window.Db) return; // entorno sin los módulos de cifrado cargados (no debería pasar)
+  if (!Auth.isUnlocked()) return; // no debería ocurrir: la UI exige desbloqueo antes de permitir cambios
+  Auth.encryptRecord(value)
+    .then((blob) => Db.put("records", { key: DB_PREFIX + key, iv: blob.iv, data: blob.data }))
+    .catch((e) => console.warn("No se pudo cifrar/guardar", key, e));
+}
+
+// Descifra todo lo guardado en IndexedDB y rellena la caché en memoria.
+// Debe llamarse justo después de desbloquear (Face ID o contraseña).
+async function hydrate() {
+  cache = {};
+  const all = await Db.getAll("records");
+  for (const rec of all) {
+    const key = rec.key.startsWith(DB_PREFIX) ? rec.key.slice(DB_PREFIX.length) : rec.key;
+    try {
+      cache[key] = await Auth.decryptRecord(rec.iv, rec.data);
+    } catch (e) {
+      console.warn("No se pudo descifrar", key, e);
+    }
   }
+  hydrated = true;
+}
+
+function clearCache() {
+  cache = {};
+  hydrated = false;
+}
+
+// --- Desglose real de almacenamiento (no solo la estimación del sistema) ---
+// Tamaño aproximado en bytes de un registro cifrado, a partir de la
+// longitud de su base64 (AES-GCM añade 16 bytes de "tag" a los datos, el
+// resto es prácticamente el tamaño real en claro).
+function b64Bytes(s) {
+  return s ? Math.floor((s.length * 3) / 4) : 0;
+}
+
+const CACHE_KEYS = ["scannedProducts"]; // seguro de borrar: se puede volver a consultar a Open Food Facts
+const RECIPE_KEYS = ["recipeBook"];
+
+async function getStorageBreakdown() {
+  const records = await Db.getAll("records");
+  const photos = await Db.getAll("photos");
+  const models = await Db.getAll("models");
+
+  let registrosBytes = 0, recetasBytes = 0, cacheBytes = 0;
+  for (const r of records) {
+    const size = b64Bytes(r.iv) + b64Bytes(r.data);
+    const key = r.key.startsWith(DB_PREFIX) ? r.key.slice(DB_PREFIX.length) : r.key;
+    if (CACHE_KEYS.includes(key)) cacheBytes += size;
+    else if (RECIPE_KEYS.includes(key)) recetasBytes += size;
+    else registrosBytes += size;
+  }
+
+  let fotosBytes = 0, fotosOriginalesBytes = 0;
+  for (const p of photos) {
+    fotosBytes += b64Bytes(p.thumbIv) + b64Bytes(p.thumbData);
+    if (p.originalData) fotosOriginalesBytes += b64Bytes(p.originalIv) + b64Bytes(p.originalData);
+  }
+
+  let modelosBytes = 0;
+  for (const m of models) modelosBytes += m.sizeBytes || 0;
+
+  const estimate = await Db.estimateUsage();
+  const medidoTotal = registrosBytes + recetasBytes + cacheBytes + fotosBytes + fotosOriginalesBytes + modelosBytes;
+
+  return {
+    registros: { bytes: registrosBytes },
+    recetas: { bytes: recetasBytes },
+    cache: { bytes: cacheBytes },
+    fotos: { bytes: fotosBytes + fotosOriginalesBytes, count: photos.length, soloMiniaturas: fotosOriginalesBytes === 0 },
+    modelosIA: { bytes: modelosBytes, count: models.length },
+    documentos: { bytes: 0, nota: "Todavía no implementado (ver LIMITACIONES.md: OCR de analíticas)" },
+    medidoTotalBytes: medidoTotal,
+    estimadoSistema: estimate, // { usage, quota } según navigator.storage.estimate(), incluye además la app/caché del Service Worker
+  };
+}
+
+// Migración única desde la versión anterior (localStorage sin cifrar) a la
+// base cifrada en IndexedDB. Se llama justo después de crear la
+// contraseña de respaldo por primera vez, con la caché ya hidratada
+// (vacía, porque es la primera vez). Si hay datos antiguos en
+// localStorage, se vuelcan cifrados a IndexedDB y se borran del
+// localStorage sin cifrar.
+function migrateLegacyLocalStorage() {
+  let migrated = 0;
+  Object.values(KEYS).forEach((k) => {
+    const raw = localStorage.getItem(DB_PREFIX + k);
+    if (raw === null) return;
+    try {
+      set(k, JSON.parse(raw));
+      migrated++;
+    } catch (e) {
+      console.warn("No se pudo migrar", k, e);
+    }
+    localStorage.removeItem(DB_PREFIX + k);
+  });
+  return migrated;
+}
+
+function isHydrated() {
+  return hydrated;
 }
 
 // --- pub/sub muy simple para refrescar vistas al cambiar datos ---
@@ -316,6 +426,9 @@ function saveScannedProduct(barcode, product) {
   all[barcode] = { ...product, consultadoEl: Date.now() };
   set(KEYS.scannedProducts, all);
 }
+function clearScannedProductsCache() {
+  set(KEYS.scannedProducts, {});
+}
 
 // --- Diario digestivo detallado (varias entradas por día posibles) ---
 function getDiaryEntries() {
@@ -539,18 +652,53 @@ function exportBackup() {
   };
 }
 
-function downloadBackup() {
-  const payload = exportBackup();
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+function triggerDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  const stamp = todayISO();
   a.href = url;
-  a.download = `mi-equilibrio-crohn-backup-${stamp}.json`;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// Copia de seguridad CIFRADA con una contraseña propia (independiente de la
+// de desbloqueo de la app y de Face ID): quien no tenga esta contraseña no
+// puede leer el archivo, ni aunque acceda a él. Usa los mismos primitivos
+// que el resto de la app (PBKDF2 + AES-GCM), nunca en texto plano.
+async function downloadEncryptedBackup(password) {
+  if (!password || password.length < 6) throw new Error("Usa una contraseña de al menos 6 caracteres para la copia de seguridad.");
+  const payload = exportBackup();
+  const salt = CryptoEngine.randomBytes(16);
+  const iterations = 210000;
+  const kek = await CryptoEngine.pbkdf2DeriveKey(password, salt, iterations);
+  const enc = await CryptoEngine.encryptJSON(kek, payload);
+  const fileObj = {
+    app: "Mi Equilibrio Crohn",
+    version: DB_VERSION,
+    encrypted: true,
+    exportadoEl: new Date().toISOString(),
+    kdf: { algoritmo: "PBKDF2-SHA256", salt: CryptoEngine.bufToB64(salt), iterations },
+    iv: enc.iv,
+    data: enc.data,
+  };
+  const blob = new Blob([JSON.stringify(fileObj)], { type: "application/json" });
+  triggerDownload(blob, `mi-equilibrio-backup-cifrado-${todayISO()}.json`);
+}
+
+async function importEncryptedBackup(fileObj, password, { merge = false } = {}) {
+  if (!fileObj || !fileObj.encrypted) throw new Error("Este archivo no es una copia de seguridad cifrada de Mi Equilibrio.");
+  const salt = new Uint8Array(CryptoEngine.b64ToBuf(fileObj.kdf.salt));
+  const kek = await CryptoEngine.pbkdf2DeriveKey(password, salt, fileObj.kdf.iterations || 210000);
+  let payload;
+  try {
+    payload = await CryptoEngine.decryptJSON(kek, fileObj.iv, fileObj.data);
+  } catch (e) {
+    throw new Error("Contraseña incorrecta, o archivo dañado: no se ha podido descifrar la copia de seguridad.");
+  }
+  importBackup(payload, { merge });
+  return payload;
 }
 
 function importBackup(payload, { merge = false } = {}) {
@@ -568,8 +716,8 @@ function importBackup(payload, { merge = false } = {}) {
   });
 }
 
-function wipeAllData() {
-  Object.values(KEYS).forEach((k) => localStorage.removeItem(DB_PREFIX + k));
+async function wipeAllData() {
+  await Auth.wipeEverything(); // borra claves, registros y fotos de IndexedDB, y limpia la caché
 }
 
 window.Store = {
@@ -577,6 +725,11 @@ window.Store = {
   on,
   todayISO,
   uid,
+  hydrate,
+  clearCache,
+  isHydrated,
+  migrateLegacyLocalStorage,
+  getStorageBreakdown,
   getProfile,
   saveProfile,
   getCheckin,
@@ -605,6 +758,7 @@ window.Store = {
   addCycleEntry,
   getScannedProducts,
   saveScannedProduct,
+  clearScannedProductsCache,
   getDiaryEntries,
   addDiaryEntry,
   updateDiaryEntry,
@@ -648,7 +802,8 @@ window.Store = {
   getSettings,
   saveSettings,
   exportBackup,
-  downloadBackup,
+  downloadEncryptedBackup,
   importBackup,
+  importEncryptedBackup,
   wipeAllData,
 };

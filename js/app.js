@@ -47,7 +47,18 @@
     }
   }
 
+  let appInitialized = false;
+
   function init() {
+    document.getElementById("app").classList.remove("hidden");
+    if (appInitialized) {
+      // Ya se había inicializado antes de un bloqueo: solo refresca la
+      // pantalla actual con los datos recién descifrados.
+      Router.render();
+      return;
+    }
+    appInitialized = true;
+
     Router.register("dia", ViewMiDia.render);
     Router.register("alimentacion", ViewAlimentacion.render);
     Router.register("ejercicio", ViewEjercicio.render);
@@ -70,5 +81,27 @@
     Router.render();
   }
 
-  document.addEventListener("DOMContentLoaded", init);
+  // --- Bloqueo/desbloqueo: la app no es usable (ni lee ni descifra nada)
+  // hasta que Auth confirma Face ID o la contraseña de respaldo. ---
+  window.onAppUnlocked = init;
+
+  function showLockScreen() {
+    document.getElementById("app").classList.add("hidden");
+    document.getElementById("lockScreen").classList.remove("hidden");
+  }
+
+  async function boot() {
+    await Db.open();
+    Auth.onLock(showLockScreen);
+    const setUp = await Auth.isSetUp();
+    if (!setUp) {
+      showLockScreen();
+      await ViewLock.renderSetup();
+    } else {
+      showLockScreen();
+      await ViewLock.renderUnlock();
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", boot);
 })();

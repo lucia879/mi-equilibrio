@@ -7,6 +7,8 @@ const ViewPerfil = (() => {
     if (sub === "seguridad") return ViewSeguridad.render(container);
     if (sub === "consulta") return renderConsulta(container);
     if (sub === "ajustes") return renderAjustes(container);
+    if (sub === "privacidad") return ViewPrivacidad.render(container);
+    if (sub === "almacenamiento") return ViewAlmacenamiento.render(container);
     renderMain(container);
   }
 
@@ -59,7 +61,9 @@ const ViewPerfil = (() => {
       ${navCard("citas", "📅", "Citas médicas y analíticas", "Próximas citas y resultados (calprotectina, PCR, hierro, B12, vitamina D...).")}
       ${navCard("consulta", "📝", "Preguntas para la consulta", "Prepara lo que quieres comentar con tu equipo médico.")}
       ${navCard("seguridad", "🚨", "Seguridad médica", "Señales de alarma y cuándo contactar con tu equipo o con urgencias.")}
-      ${navCard("ajustes", "⚙️", "Ajustes y copia de seguridad", "Tema, exportar/importar tus datos, privacidad.")}
+      ${navCard("privacidad", "🔒", "Bloqueo, Face ID y copias de seguridad", "Face ID, contraseña de respaldo y copias cifradas.")}
+      ${navCard("almacenamiento", "📊", "Almacenamiento", "Cuánto ocupa cada tipo de dato, crecimiento estimado y liberar espacio.")}
+      ${navCard("ajustes", "⚙️", "Ajustes", "Tema, paleta de colores, tamaño de texto.")}
     `;
 
     document.getElementById("saveProfileBtn").onclick = () => {
@@ -279,15 +283,7 @@ const ViewPerfil = (() => {
         </div>
       </div>
       <div class="card">
-        <h3>Mis datos</h3>
-        <p class="text-sm text-muted">Todos tus datos se guardan únicamente en este dispositivo. Nada se envía a internet ni a ninguna cuenta externa.</p>
-        <div class="col">
-          <button class="btn secondary" id="exportBtn">⬇️ Exportar copia de seguridad (.json)</button>
-          <label class="btn secondary" style="text-align:center; cursor:pointer;">⬆️ Importar copia de seguridad
-            <input type="file" id="importFile" accept="application/json" style="display:none;" />
-          </label>
-          <button class="btn danger" id="wipeBtn">🗑️ Borrar todos los datos de este dispositivo</button>
-        </div>
+        <p class="text-sm text-muted">Face ID, contraseña de respaldo, copias de seguridad cifradas y borrado de datos están ahora en "Mi perfil" → <strong>Bloqueo, Face ID y copias de seguridad</strong>.</p>
       </div>
     `;
     document.getElementById("backToPerfil").onclick = () => Router.navigate("perfil");
@@ -306,29 +302,6 @@ const ViewPerfil = (() => {
     document.getElementById("fModoSencillo").onchange = (e) => {
       Store.saveSettings({ modoSencillo: e.target.value === "si" });
       UI.showToast("Se aplicará la próxima vez que entres en Inicio");
-    };
-    document.getElementById("exportBtn").onclick = () => Store.downloadBackup();
-    document.getElementById("importFile").onchange = (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const payload = JSON.parse(reader.result);
-          Store.importBackup(payload);
-          UI.showToast("Copia de seguridad importada");
-          Router.navigate("dia");
-        } catch (err) {
-          alert("El archivo no es una copia de seguridad válida.");
-        }
-      };
-      reader.readAsText(file);
-    };
-    document.getElementById("wipeBtn").onclick = () => {
-      if (confirm("Esto borrará todos los datos guardados en este dispositivo. ¿Continuar?")) {
-        Store.wipeAllData();
-        location.reload();
-      }
     };
   }
 

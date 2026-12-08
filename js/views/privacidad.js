@@ -1,0 +1,170 @@
+// Vista "Bloqueo, Face ID y copias de seguridad": todo lo relacionado con
+// el cifrado de los datos, no con la seguridad médica (eso es
+// js/views/seguridad.js, que es sobre síntomas de alarma).
+const ViewPrivacidad = (() => {
+  function render(container) {
+    container.innerHTML = `
+      <button class="btn ghost small" id="backToPerfil" style="margin-bottom:10px;">← Volver a mi perfil</button>
+      <div class="card">
+        <h3>Cómo se protegen tus datos</h3>
+        <p class="text-sm text-muted">Todos tus datos (perfil, comidas, diario, fotos, medicación...) se guardan cifrados en este dispositivo, nunca en texto plano y nunca en internet. Face ID es solo un atajo cómodo para desbloquear: tu contraseña de respaldo funciona siempre, aunque cambies de iPhone o Face ID deje de funcionar.</p>
+      </div>
+
+      <div class="card">
+        <h3>Face ID / Touch ID</h3>
+        <div id="faceIdStatus" class="text-sm text-muted">Comprobando...</div>
+        <div class="row" style="margin-top:10px;">
+          <button class="btn secondary" id="faceIdToggleBtn" disabled>…</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Contraseña de respaldo</h3>
+        <p class="text-sm text-muted">Esta contraseña SIEMPRE puede desbloquear la app, con o sin Face ID. Si la olvidas y también pierdes el acceso a Face ID, no hay forma de recuperar los datos: no existe ningún "recuperar contraseña" por tu email ni por ningún otro medio (no hay servidor que pueda hacerlo).</p>
+        <div class="field"><label>Contraseña de respaldo actual</label><input type="password" id="curPass" placeholder="Solo si vas a cambiarla" /></div>
+        <div class="field"><label>Contraseña nueva</label><input type="password" id="newPass" /></div>
+        <div class="field"><label>Repite la contraseña nueva</label><input type="password" id="newPass2" /></div>
+        <button class="btn secondary" id="changePassBtn">Cambiar contraseña de respaldo</button>
+      </div>
+
+      <div class="card">
+        <h3>Bloqueo automático</h3>
+        <div class="field"><label>Bloquear tras este tiempo sin usar la app</label>
+          <select id="autoLockSel">
+            ${[1, 2, 5, 10, 15, 30].map((m) => `<option value="${m}">${m} min</option>`).join("")}
+          </select>
+        </div>
+        <p class="text-sm text-muted">La app también se bloquea siempre que la cierras o la mandas a segundo plano, no solo por inactividad.</p>
+      </div>
+
+      <div class="card">
+        <h3>Copia de seguridad cifrada</h3>
+        <p class="text-sm text-muted">El archivo exportado está cifrado con una contraseña que tú eliges aquí (puede ser igual o distinta a la de desbloqueo). Sin esa contraseña, el archivo es ilegible para cualquiera, incluido tú mismo si la olvidas.</p>
+        <div class="field"><label>Contraseña para esta copia de seguridad</label><input type="password" id="backupPass" /></div>
+        <button class="btn secondary" id="exportBtn">⬇️ Exportar copia de seguridad cifrada (.json)</button>
+        <div class="field" style="margin-top:14px;"><label>Restaurar desde un archivo</label>
+          <input type="file" id="importFile" accept="application/json" />
+        </div>
+        <div class="field"><label>Contraseña de esa copia de seguridad</label><input type="password" id="restorePass" /></div>
+        <button class="btn secondary" id="importBtn">⬆️ Restaurar copia de seguridad</button>
+      </div>
+
+      <div class="card">
+        <h3>Almacenamiento</h3>
+        <p class="text-sm text-muted">Desglose completo de cuánto ocupa cada tipo de dato en "Mi perfil" → Almacenamiento.</p>
+        <button class="btn secondary" id="goStorageBtn">📊 Ver almacenamiento</button>
+      </div>
+
+      <div class="card">
+        <h3 style="color: var(--danger);">Zona de riesgo</h3>
+        <button class="btn danger" id="wipeBtn">🗑️ Borrar todos los datos de este dispositivo</button>
+      </div>
+    `;
+    document.getElementById("backToPerfil").onclick = () => Router.navigate("perfil");
+    document.getElementById("goStorageBtn").onclick = () => Router.navigate("perfil", "almacenamiento");
+    renderFaceIdStatus();
+    renderAutoLock();
+    wireActions();
+  }
+
+  async function renderFaceIdStatus() {
+    const box = document.getElementById("faceIdStatus");
+    const btn = document.getElementById("faceIdToggleBtn");
+    const available = await Auth.faceIdAvailable();
+    const enrolled = await Auth.isFaceIdEnrolled();
+    if (!available) {
+      box.textContent = "Este dispositivo/navegador no ofrece Face ID o Touch ID vía WebAuthn.";
+      btn.textContent = "No disponible aquí";
+      btn.disabled = true;
+      return;
+    }
+    box.textContent = enrolled ? "Face ID está activado en este dispositivo." : "Face ID no está activado todavía.";
+    btn.textContent = enrolled ? "Desactivar Face ID" : "Activar Face ID";
+    btn.disabled = false;
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        if (enrolled) {
+          if (confirm("¿Desactivar Face ID? Seguirás pudiendo entrar con tu contraseña de respaldo.")) {
+            await Auth.disableFaceId();
+            UI.showToast("Face ID desactivado");
+          }
+        } else {
+          await Auth.enrollFaceId();
+          UI.showToast("Face ID activado");
+        }
+      } catch (e) {
+        alert(e.message || "No se ha podido completar la operación.");
+      }
+      renderFaceIdStatus();
+    };
+  }
+
+  function renderAutoLock() {
+    const sel = document.getElementById("autoLockSel");
+    const current = Auth.getAutoLockMinutes();
+    sel.value = [1, 2, 5, 10, 15, 30].includes(current) ? String(current) : "5";
+    sel.onchange = () => {
+      Auth.setAutoLockMinutes(Number(sel.value));
+      Store.saveSettings({ autoLockMinutos: Number(sel.value) });
+      UI.showToast("Bloqueo automático actualizado");
+    };
+  }
+
+  function wireActions() {
+    document.getElementById("changePassBtn").onclick = async () => {
+      const p1 = document.getElementById("newPass").value;
+      const p2 = document.getElementById("newPass2").value;
+      if (p1.length < 6) return UI.showToast("La contraseña debe tener al menos 6 caracteres");
+      if (p1 !== p2) return UI.showToast("Las dos contraseñas nuevas no coinciden");
+      try {
+        await Auth.setNewPassword(p1);
+        document.getElementById("curPass").value = "";
+        document.getElementById("newPass").value = "";
+        document.getElementById("newPass2").value = "";
+        UI.showToast("Contraseña de respaldo actualizada");
+      } catch (e) {
+        alert(e.message || "No se ha podido cambiar la contraseña.");
+      }
+    };
+
+    document.getElementById("exportBtn").onclick = async () => {
+      const pass = document.getElementById("backupPass").value;
+      try {
+        await Store.downloadEncryptedBackup(pass);
+        UI.showToast("Copia de seguridad descargada");
+      } catch (e) {
+        alert(e.message || "No se ha podido exportar la copia de seguridad.");
+      }
+    };
+
+    document.getElementById("importBtn").onclick = () => {
+      const file = document.getElementById("importFile").files[0];
+      const pass = document.getElementById("restorePass").value;
+      if (!file) return UI.showToast("Elige primero un archivo de copia de seguridad");
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const fileObj = JSON.parse(reader.result);
+          await Store.importEncryptedBackup(fileObj, pass);
+          UI.showToast("Copia de seguridad restaurada");
+          Router.navigate("dia");
+        } catch (e) {
+          alert(e.message || "No se ha podido restaurar la copia de seguridad.");
+        }
+      };
+      reader.readAsText(file);
+    };
+
+    document.getElementById("wipeBtn").onclick = async () => {
+      if (confirm("Esto borrará todos los datos guardados en este dispositivo (incluidas las claves de Face ID y la contraseña de respaldo). No se puede deshacer. ¿Continuar?")) {
+        await Store.wipeAllData();
+        location.reload();
+      }
+    };
+  }
+
+  return { render };
+})();
+
+window.ViewPrivacidad = ViewPrivacidad;

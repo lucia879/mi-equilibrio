@@ -156,6 +156,10 @@ const ViewPantry = (() => {
     try {
       let product = cached;
       if (!product) {
+        if (!navigator.onLine) {
+          box.innerHTML = `<p class="text-sm">Sin conexión a internet ahora mismo: no se puede consultar Open Food Facts. Puedes añadir el producto a mano, o intentarlo cuando tengas WiFi o datos móviles.</p>`;
+          return;
+        }
         const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json`);
         const json = await res.json();
         if (json.status !== 1) {

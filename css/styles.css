@@ -112,7 +112,7 @@ a { color: var(--accent); text-decoration: none; }
 
 main#view {
   flex: 1;
-  padding: 14px 14px calc(var(--nav-h) + 24px);
+  padding: 14px 14px calc(var(--nav-h) + 90px);
   overflow-y: auto;
 }
 
@@ -164,6 +164,7 @@ main#view {
 .col { display: flex; flex-direction: column; gap: 10px; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.grid-2 > *, .grid-3 > * { min-width: 0; }
 
 .pill {
   display: inline-flex;
@@ -231,6 +232,8 @@ main#view {
 
 input, select, textarea {
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 11px 13px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
@@ -240,6 +243,19 @@ input, select, textarea {
   font-family: inherit;
 }
 textarea { resize: vertical; min-height: 70px; }
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 32px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='%23919191' d='M5.5 7.5l4.5 4.5 4.5-4.5z'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  background-size: 14px;
+}
+select option { white-space: normal; }
 label { font-size: 12.5px; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 4px; }
 .field { margin-bottom: 12px; }
 
@@ -303,16 +319,30 @@ input[type="range"]::-webkit-slider-thumb {
 .checkbox-row input { width: 20px; height: 20px; flex-shrink: 0; }
 .checkbox-row.done .label { text-decoration: line-through; color: var(--text-muted); }
 
+.hidden { display: none !important; }
+
+.lock-screen {
+  position: fixed; inset: 0; z-index: 500;
+  background: var(--bg);
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+  overflow-y: auto;
+}
+.lock-card { width: 100%; max-width: 360px; text-align: center; }
+.lock-card h2 { margin: 6px 0 10px; font-size: 19px; }
+.lock-card .field { text-align: left; }
+.lock-logo { font-size: 46px; margin-bottom: 4px; }
+
 .fab {
   position: fixed;
-  bottom: calc(var(--nav-h) + 16px);
-  right: calc(50% - 280px + 16px);
+  bottom: calc(var(--nav-h) + 20px);
+  right: calc(50% - 280px + 20px);
   width: 54px; height: 54px; border-radius: 50%;
   background: var(--accent); color: #fff; border: none;
   font-size: 24px; box-shadow: 0 6px 16px rgba(0,0,0,0.2);
   z-index: 25; cursor: pointer;
 }
-@media (max-width: 591px) { .fab { right: 16px; } }
+@media (max-width: 591px) { .fab { right: 20px; } }
 
 .badge {
   display: inline-flex; align-items: center; justify-content: center;
