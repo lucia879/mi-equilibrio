@@ -1,0 +1,176 @@
+// Menú "Registrar" (botón central): accesos rápidos a los registros más
+// frecuentes, para poder anotar algo en pocos segundos desde cualquier sitio.
+const ViewRegistrar = (() => {
+  function open() {
+    UI.openModal(`
+      <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
+      <h2>Registrar</h2>
+      <div class="col">
+        <div class="card flat reg-opt" data-v="foto">📷 <strong>Fotografiar mi comida</strong></div>
+        <div class="card flat reg-opt" data-v="sintomas">🌡️ <strong>Actualizar mis síntomas</strong></div>
+        <div class="card flat reg-opt" data-v="deposicion">🚽 <strong>Registrar una deposición</strong></div>
+        <div class="card flat reg-opt" data-v="hidratacion">💧 <strong>Registrar hidratación</strong></div>
+        <div class="card flat reg-opt" data-v="ejercicio">🧘 <strong>Registrar ejercicio</strong></div>
+        <div class="card flat reg-opt" data-v="valoracion">🩺 <strong>¿Cómo me ha sentado una comida?</strong></div>
+        <div class="card flat reg-opt" data-v="asistente">💬 <strong>Consultar al asistente</strong></div>
+      </div>
+    `);
+    document.getElementById("closeModalBtn").onclick = UI.closeModal;
+    document.querySelectorAll(".reg-opt").forEach((el) => {
+      el.style.cursor = "pointer";
+      el.onclick = () => {
+        const v = el.dataset.v;
+        UI.closeModal();
+        if (v === "foto") openMealPhotoEntry();
+        else if (v === "sintomas") ViewMiDia.openStateSheet();
+        else if (v === "deposicion") openDeposicionRapida();
+        else if (v === "hidratacion") openHidratacionRapida();
+        else if (v === "ejercicio") Router.navigate("ejercicio");
+        else if (v === "valoracion") openValoracionComida();
+        else if (v === "asistente") ViewAsistente.open();
+      };
+    });
+  }
+
+  function openMealPhotoEntry() {
+    UI.openModal(`
+      <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
+      <h2>Fotografiar mi comida</h2>
+      <p class="text-sm text-muted">Registro manual con foto: añade los ingredientes a mano (sin análisis automático por IA).</p>
+      <div class="field"><label>Foto (cámara o galería)</label><input type="file" id="fFoto" accept="image/*" capture="environment" /></div>
+      <div id="fotoPreview"></div>
+      <div class="field"><label>¿Qué comida es?</label>
+        <select id="fSlot">
+          <option value="desayuno">Desayuno</option><option value="media_manana">Media mañana</option>
+          <option value="comida">Comida</option><option value="merienda">Merienda</option>
+          <option value="cena">Cena</option><option value="snack">Snack</option><option value="tupper">Tupper</option>
+        </select>
+      </div>
+      <div class="field"><label>Nombre del plato</label><input type="text" id="fNombre" placeholder="Ej. Ensalada de pollo" /></div>
+      <div class="field"><label>Ingredientes y cantidades</label><textarea id="fIngredientes" placeholder="Describe lo que lleva..."></textarea></div>
+      <div class="field"><label>Salsas, aceites o cocción</label><input type="text" id="fCoccion" placeholder="Ej. a la plancha, con una cucharada de aceite" /></div>
+      <button class="btn" id="saveMealBtn" style="margin-top:8px;">Guardar en mi diario</button>
+    `);
+    document.getElementById("closeModalBtn").onclick = UI.closeModal;
+    let fotoDataUrl = null;
+    document.getElementById("fFoto").onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      fotoDataUrl = await UI.fileToCompressedDataUrl(file);
+      document.getElementById("fotoPreview").innerHTML = `<img src="${fotoDataUrl}" style="width:100%; border-radius:12px; margin:8px 0;" />`;
+    };
+    document.getElementById("saveMealBtn").onclick = () => {
+      const nombre = document.getElementById("fNombre").value || "Comida sin nombre";
+      const ingredientes = document.getElementById("fIngredientes").value;
+      const coccion = document.getElementById("fCoccion").value;
+      const slot = document.getElementById("fSlot").value;
+      const meal = Store.addDailyMeal({ slot, nombre, estado: "registrada", fotoDataUrl, hora: new Date().toTimeString().slice(0, 5) });
+      Store.addDiaryEntry({ comidas: `${nombre}. ${ingredientes} ${coccion ? "(" + coccion + ")" : ""}`.trim(), fotoDataUrl, mealId: meal.id });
+      UI.closeModal();
+      UI.showToast("Comida registrada");
+      if (Router.getCurrentTab() === "dia") Router.render();
+    };
+  }
+
+  function openDeposicionRapida() {
+    UI.openModal(`
+      <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
+      <h2>Registrar una deposición</h2>
+      <div class="field"><label>Escala de Bristol</label>
+        <select id="fBristol">${[1,2,3,4,5,6,7].map((n) => `<option value="${n}">Tipo ${n}</option>`).join("")}</select>
+      </div>
+      <div class="checkbox-row"><input type="checkbox" id="fSangre" /><span class="label">Presencia de sangre</span></div>
+      <div class="checkbox-row"><input type="checkbox" id="fUrgencia" /><span class="label">Urgencia intestinal</span></div>
+      <div class="field"><label>Notas (opcional)</label><textarea id="fNotas"></textarea></div>
+      <button class="btn" id="saveDepoBtn" style="margin-top:8px;">Guardar</button>
+    `);
+    document.getElementById("closeModalBtn").onclick = UI.closeModal;
+    document.getElementById("saveDepoBtn").onclick = () => {
+      const sangre = document.getElementById("fSangre").checked;
+      Store.addDiaryEntry({
+        sintomas: [sangre ? "sangre" : null, document.getElementById("fUrgencia").checked ? "urgencia" : null].filter(Boolean),
+        bristol: document.getElementById("fBristol").value,
+        sangre,
+        notas: document.getElementById("fNotas").value,
+      });
+      if (sangre) {
+        UI.closeModal();
+        alert("Has registrado presencia de sangre. " + SAFETY_DISCLAIMER + "\n\nSi es abundante o te preocupa, contacta con tu equipo médico o llama al 112.");
+      } else {
+        UI.closeModal();
+        UI.showToast("Deposición registrada");
+      }
+    };
+  }
+
+  function openHidratacionRapida() {
+    const today = Store.todayISO();
+    const profile = Store.getProfile();
+    UI.openModal(`
+      <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
+      <h2>Hidratación de hoy</h2>
+      <div id="hydStatus" class="text-center" style="font-size:32px; font-weight:800; margin:14px 0;"></div>
+      <div class="row wrap" style="justify-content:center;">
+        <button class="btn secondary small" data-ml="100">+100 ml</button>
+        <button class="btn secondary small" data-ml="250">+250 ml</button>
+        <button class="btn secondary small" data-ml="500">+500 ml</button>
+      </div>
+    `);
+    document.getElementById("closeModalBtn").onclick = UI.closeModal;
+    const updateStatus = () => {
+      document.getElementById("hydStatus").textContent = `${Store.getHydration(today)} / ${profile.objetivoHidratacionMl} ml`;
+    };
+    updateStatus();
+    document.querySelectorAll("[data-ml]").forEach((b) => (b.onclick = () => { Store.addHydration(Number(b.dataset.ml), today); updateStatus(); }));
+  }
+
+  function mealDisplayName(m) {
+    if (m.nombre) return m.nombre;
+    const r = m.recetaId ? RECIPES.find((x) => x.id === m.recetaId) : null;
+    return r ? r.n : m.label || "Comida";
+  }
+
+  function openValoracionComida() {
+    const meals = Store.getDailyMeals().filter((m) => m.estado === "registrada");
+    UI.openModal(`
+      <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
+      <h2>¿Cómo te ha sentado una comida?</h2>
+      ${meals.length ? `<div class="field"><label>Comida</label><select id="fMeal">${meals.map((m) => `<option value="${m.id}">${UI.escapeHtml(mealDisplayName(m))} (${m.hora || ""})</option>`).join("")}</select></div>`
+        : `<p class="text-sm text-muted">No tienes comidas registradas hoy todavía; aun así puedes valorar cómo te sientes en general.</p>`}
+      <div class="field"><label>¿Cómo te ha sentado en general?</label>
+        <div class="row wrap" id="generalPills">
+          ${["bien", "hinchazon", "gases", "dolor", "pesadez", "diarrea"].map((s) => `<span class="pill small" data-v="${s}">${s}</span>`).join("")}
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label>Energía (0-10)</label><input type="range" min="0" max="10" id="fEnergia" value="5" /></div>
+        <div class="field"><label>¿Saciante?</label><select id="fSaciante"><option value="si">Sí</option><option value="parcial">Un poco</option><option value="no">No</option></select></div>
+      </div>
+      <button class="btn" id="saveFeedbackBtn" style="margin-top:8px;">Guardar valoración</button>
+    `);
+    document.getElementById("closeModalBtn").onclick = UI.closeModal;
+    let sintomas = new Set();
+    document.querySelectorAll("#generalPills .pill").forEach((p) => {
+      p.onclick = () => {
+        p.classList.toggle("selected");
+        if (sintomas.has(p.dataset.v)) sintomas.delete(p.dataset.v);
+        else sintomas.add(p.dataset.v);
+      };
+    });
+    document.getElementById("saveFeedbackBtn").onclick = () => {
+      const mealSelect = document.getElementById("fMeal");
+      Store.addMealFeedback({
+        mealId: mealSelect ? mealSelect.value : null,
+        sintomas: Array.from(sintomas),
+        energia: Number(document.getElementById("fEnergia").value),
+        saciante: document.getElementById("fSaciante").value,
+      });
+      UI.closeModal();
+      UI.showToast("Valoración guardada. Recuerda: no es una intolerancia confirmada por una sola coincidencia.");
+    };
+  }
+
+  return { open, openMealPhotoEntry, openDeposicionRapida, openHidratacionRapida, openValoracionComida };
+})();
+
+window.ViewRegistrar = ViewRegistrar;

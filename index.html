@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
+<title>Mi Equilibrio — Mi bienestar digestivo</title>
+<meta name="description" content="Cuida de ti, a tu ritmo. Acompañamiento diario para vivir mejor con la enfermedad de Crohn." />
+<meta name="theme-color" content="#A8BCA5" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="Mi Equilibrio" />
+<link rel="manifest" href="manifest.json" />
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+<link rel="icon" href="icons/icon-192.png" />
+<link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+<div id="app">
+  <header class="app-header">
+    <div class="brand"><span class="leaf">🌿</span> Mi Equilibrio</div>
+    <div class="header-actions">
+      <button class="icon-btn" id="themeToggle" title="Cambiar tema" aria-label="Cambiar tema claro/oscuro">🌙</button>
+      <button class="icon-btn" id="profileShortcut" title="Mi perfil" aria-label="Ir a mi perfil">👤</button>
+    </div>
+  </header>
+
+  <main id="view" role="main"></main>
+
+  <nav class="bottom-nav" role="navigation" aria-label="Navegación principal">
+    <button class="nav-btn" data-tab="dia"><span class="nav-icon">🏡</span><span>Inicio</span></button>
+    <button class="nav-btn" data-tab="alimentacion"><span class="nav-icon">🥗</span><span>Alimentación</span></button>
+    <button class="nav-btn nav-center" id="registrarBtn"><span class="nav-center-btn">✚</span><span class="nav-center-label">Registrar</span></button>
+    <button class="nav-btn" data-tab="diario"><span class="nav-icon">📒</span><span>Diario</span></button>
+    <button class="nav-btn" data-tab="perfil"><span class="nav-icon">👤</span><span>Perfil</span></button>
+  </nav>
+</div>
+
+<script src="js/storage.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/router.js"></script>
+<script src="js/data/recipes.js"></script>
+<script src="js/data/exercises.js"></script>
+<script src="js/data/wellness.js"></script>
+<script src="js/data/medicalRefs.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/pdf.js"></script>
+<script src="js/views/miDia.js"></script>
+<script src="js/views/alimentacion.js"></script>
+<script src="js/views/ejercicio.js"></script>
+<script src="js/views/diario.js"></script>
+<script src="js/views/perfil.js"></script>
+<script src="js/views/asistente.js"></script>
+<script src="js/views/medicacion.js"></script>
+<script src="js/views/seguridad.js"></script>
+<script src="js/views/rescate.js"></script>
+<script src="js/views/pantry.js"></script>
+<script src="js/views/planificador.js"></script>
+<script src="js/views/registrar.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

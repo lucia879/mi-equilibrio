@@ -1,0 +1,74 @@
+// Arranque de la aplicación: registro de rutas, tema, navegación y PWA.
+(function () {
+  function applyTheme() {
+    const settings = Store.getSettings();
+    let theme = settings.tema;
+    if (theme === "auto") {
+      theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    document.documentElement.setAttribute("data-theme", theme);
+    document.documentElement.setAttribute("data-palette", settings.paleta || "sage");
+    document.documentElement.setAttribute("data-textsize", settings.tamanoTexto || "normal");
+    const btn = document.getElementById("themeToggle");
+    if (btn) btn.textContent = theme === "dark" ? "☀️" : "🌙";
+  }
+  window.applyTheme = applyTheme;
+
+  function initNav() {
+    document.querySelectorAll(".nav-btn[data-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => Router.navigate(btn.dataset.tab));
+    });
+    document.getElementById("profileShortcut").addEventListener("click", () => Router.navigate("perfil"));
+    document.getElementById("themeToggle").addEventListener("click", () => {
+      const settings = Store.getSettings();
+      const current = settings.tema === "auto" ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : settings.tema;
+      const next = current === "dark" ? "light" : "dark";
+      Store.saveSettings({ tema: next });
+      applyTheme();
+    });
+  }
+
+  function addAssistantFab() {
+    const fab = document.createElement("button");
+    fab.className = "fab";
+    fab.id = "assistantFab";
+    fab.title = "Asistente";
+    fab.setAttribute("aria-label", "Abrir asistente");
+    fab.textContent = "💬";
+    fab.onclick = () => ViewAsistente.open();
+    document.body.appendChild(fab);
+  }
+
+  function registerServiceWorker() {
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch((e) => console.warn("No se pudo registrar el service worker", e));
+      });
+    }
+  }
+
+  function init() {
+    Router.register("dia", ViewMiDia.render);
+    Router.register("alimentacion", ViewAlimentacion.render);
+    Router.register("ejercicio", ViewEjercicio.render);
+    Router.register("diario", ViewDiario.render);
+    Router.register("perfil", ViewPerfil.render);
+    Router.register("pantry", ViewPantry.render);
+    Router.register("planificador", ViewPlanificador.render);
+
+    initNav();
+    addAssistantFab();
+    const registrarBtn = document.getElementById("registrarBtn");
+    if (registrarBtn) registrarBtn.addEventListener("click", () => ViewRegistrar.open());
+    applyTheme();
+    registerServiceWorker();
+
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      if (Store.getSettings().tema === "auto") applyTheme();
+    });
+
+    Router.render();
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

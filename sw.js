@@ -1,0 +1,81 @@
+const CACHE_VERSION = "mec-v4";
+const PRECACHE_URLS = [
+  "./",
+  "./index.html",
+  "./manifest.json",
+  "./css/styles.css",
+  "./js/storage.js",
+  "./js/ui.js",
+  "./js/router.js",
+  "./js/app.js",
+  "./js/data/recipes.js",
+  "./js/data/exercises.js",
+  "./js/data/wellness.js",
+  "./js/data/medicalRefs.js",
+  "./js/views/miDia.js",
+  "./js/views/alimentacion.js",
+  "./js/views/ejercicio.js",
+  "./js/views/diario.js",
+  "./js/views/perfil.js",
+  "./js/views/asistente.js",
+  "./js/views/medicacion.js",
+  "./js/views/seguridad.js",
+  "./js/views/rescate.js",
+  "./js/views/pantry.js",
+  "./js/views/planificador.js",
+  "./js/views/registrar.js",
+  "./js/charts.js",
+  "./js/pdf.js",
+  "./icons/icon-192.png",
+  "./icons/icon-512.png",
+  "./icons/apple-touch-icon.png",
+  "./icons/icon-maskable-512.png"
+];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches.open(CACHE_VERSION).then((cache) =>
+      Promise.all(
+        PRECACHE_URLS.map((url) =>
+          fetch(url, { cache: "reload" })
+            .then((res) => cache.put(url, res))
+            .catch(() => {
+              /* ignore missing optional files during early development */
+            })
+        )
+      )
+    )
+  );
+  self.skipWaiting();
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(
+        keys.filter((key) => key !== CACHE_VERSION).map((key) => caches.delete(key))
+      )
+    )
+  );
+  self.clients.claim();
+});
+
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+
+  event.respondWith(
+    caches.match(req).then((cached) => {
+      const network = fetch(req)
+        .then((res) => {
+          if (res && res.status === 200 && res.type === "basic") {
+            const copy = res.clone();
+            caches.open(CACHE_VERSION).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => cached);
+      return cached || network;
+    })
+  );
+});

@@ -1,0 +1,654 @@
+// Capa de persistencia local (localStorage). Todo vive en el dispositivo:
+// no se envía nada a ningún servidor. Exportar/Importar permite mover los
+// datos a otro dispositivo o guardarlos como copia de seguridad.
+
+const DB_PREFIX = "mec_";
+const DB_VERSION = 1;
+
+const KEYS = {
+  profile: "profile",
+  checkins: "checkins", // registro diario "Mi día" por fecha (histórico, se conserva)
+  symptomTimeline: "symptomTimeline", // registros de estado a lo largo del día, varios por día
+  diary: "diary", // entradas detalladas del diario digestivo
+  weight: "weight",
+  meds: "meds",
+  medLog: "medLog",
+  appointments: "appointments",
+  labs: "labs",
+  exerciseLog: "exerciseLog",
+  favorites: "favorites",
+  tolerances: "tolerances", // valoración personal de alimentos
+  weekMenu: "weekMenu",
+  shoppingList: "shoppingList",
+  tasks: "tasks",
+  weeklyPlan: "weeklyPlan", // planificador semanal completo (desayuno/comida/merienda/cena x 7 días)
+  sleep: "sleep", // registro manual de sueño
+  assistantFavorites: "assistantFavorites", // respuestas del asistente guardadas como favoritas
+  settings: "settings",
+  consultQuestions: "consultQuestions",
+  pantry: "pantry", // nevera / congelador / despensa
+  dailyMeals: "dailyMeals", // línea temporal de comidas del día
+  mealFeedback: "mealFeedback", // valoración posterior de comidas
+  hydration: "hydration", // ml de agua por día
+  cycle: "cycle", // calendario menstrual opcional
+  scannedProducts: "scannedProducts", // caché de productos consultados (código de barras)
+  recipeBook: "recipeBook", // recetario personal derivado de valoraciones
+};
+
+function readRaw(key) {
+  try {
+    const raw = localStorage.getItem(DB_PREFIX + key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    console.warn("Error leyendo", key, e);
+    return null;
+  }
+}
+
+function writeRaw(key, value) {
+  try {
+    localStorage.setItem(DB_PREFIX + key, JSON.stringify(value));
+    emit(key, value);
+  } catch (e) {
+    console.warn("Error guardando", key, e);
+  }
+}
+
+// --- pub/sub muy simple para refrescar vistas al cambiar datos ---
+const listeners = {};
+function on(key, cb) {
+  (listeners[key] = listeners[key] || []).push(cb);
+  return () => {
+    listeners[key] = (listeners[key] || []).filter((f) => f !== cb);
+  };
+}
+function emit(key, value) {
+  (listeners[key] || []).forEach((cb) => {
+    try {
+      cb(value);
+    } catch (e) {
+      console.error(e);
+    }
+  });
+}
+
+function get(key, fallback) {
+  const v = readRaw(key);
+  return v === null || v === undefined ? fallback : v;
+}
+
+function set(key, value) {
+  writeRaw(key, value);
+}
+
+function update(key, fallback, fn) {
+  const current = get(key, fallback);
+  const next = fn(current);
+  set(key, next);
+  return next;
+}
+
+function todayISO(date = new Date()) {
+  const d = new Date(date);
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 10);
+}
+
+function uid() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+// --- Perfil por defecto (editable desde "Mi perfil") ---
+// IMPORTANTE: este objeto se publica junto con el resto del código (p. ej. en
+// un hosting público para HTTPS). NUNCA debe contener nombre, edad,
+// diagnóstico, medicación ni ningún otro dato real de una persona concreta:
+// solo valores neutros de app nueva. Los datos reales de cada usuaria viven
+// únicamente en su propio dispositivo (Store) y se recuperan importando su
+// copia de seguridad, nunca desde este archivo.
+const DEFAULT_PROFILE = {
+  nombre: "",
+  edad: null,
+  sexo: "",
+  altura: null,
+  pesoActual: null,
+  pesoObjetivo: null,
+  diagnostico: "",
+  estadoHabitual: "remision",
+  tratamiento: [],
+  suplementos: [],
+  horarioLaboral: { inicio: "", fin: "", diasPresencial: [] },
+  horaDesayuno: "",
+  tiempoCocina: "poco",
+  equipamiento: [],
+  actividadHabitual: [],
+  preferencias: {
+    bebidaVegetal: "",
+    avena: "según tolerancia",
+    manzanaAsada: false,
+    pescados: [],
+    dulcesSin: [],
+    harinas: [],
+    evitarEnFrio: [],
+  },
+  objetivoHidratacionMl: 2000,
+  onboardingCompleto: false,
+  alergiasConfirmadas: [],
+  intoleranciasConfirmadas: [],
+  antecedentesMedicos: "",
+  estenosisConocida: false,
+  recomendacionesEspecialista: "",
+  tema: "sage",
+  tamanoTexto: "normal",
+};
+
+function getProfile() {
+  const p = get(KEYS.profile, null);
+  if (!p) {
+    set(KEYS.profile, DEFAULT_PROFILE);
+    return { ...DEFAULT_PROFILE };
+  }
+  return { ...DEFAULT_PROFILE, ...p };
+}
+
+function saveProfile(partial) {
+  const next = { ...getProfile(), ...partial };
+  set(KEYS.profile, next);
+  return next;
+}
+
+// --- Checkin diario "Mi día" ---
+function getCheckin(dateISO = todayISO()) {
+  const all = get(KEYS.checkins, {});
+  return all[dateISO] || null;
+}
+
+function saveCheckin(data, dateISO = todayISO()) {
+  const all = get(KEYS.checkins, {});
+  all[dateISO] = { ...(all[dateISO] || {}), ...data, fecha: dateISO, actualizado: Date.now() };
+  set(KEYS.checkins, all);
+  return all[dateISO];
+}
+
+function getAllCheckins() {
+  return get(KEYS.checkins, {});
+}
+
+// --- Estado digestivo dinámico: varios registros por día ---
+const SINTOMA_KEYS = ["bien", "hinchazon", "gases", "dolor", "pesadez", "diarrea", "estrenimiento", "nauseas", "urgencia", "cansancio", "estres", "falta_energia", "falta_apetito", "posible_brote", "brote_confirmado"];
+
+function getSymptomTimeline(dateISO = todayISO()) {
+  const all = get(KEYS.symptomTimeline, {});
+  return all[dateISO] || [];
+}
+
+function addSymptomEntry(entry, dateISO = todayISO()) {
+  const all = get(KEYS.symptomTimeline, {});
+  const list = all[dateISO] || [];
+  const prev = list[list.length - 1] || null;
+  const item = {
+    id: uid(),
+    hora: new Date().toTimeString().slice(0, 5),
+    timestamp: Date.now(),
+    sintomas: entry.sintomas || [],
+    intensidad: entry.intensidad ?? 0,
+    duracion: entry.duracion || "",
+    notas: entry.notas || "",
+  };
+  if (prev) {
+    item.evolucion = item.intensidad > prev.intensidad ? "empeora" : item.intensidad < prev.intensidad ? "mejora" : "igual";
+  } else {
+    item.evolucion = null;
+  }
+  list.push(item);
+  all[dateISO] = list;
+  set(KEYS.symptomTimeline, all);
+  return item;
+}
+
+function getCurrentState(dateISO = todayISO()) {
+  const list = getSymptomTimeline(dateISO);
+  return list.length ? list[list.length - 1] : null;
+}
+
+function getAllSymptomTimeline() {
+  return get(KEYS.symptomTimeline, {});
+}
+
+function markSymptomEntryApplied(id, aplicado, dateISO = todayISO()) {
+  const all = get(KEYS.symptomTimeline, {});
+  const list = all[dateISO] || [];
+  const idx = list.findIndex((e) => e.id === id);
+  if (idx >= 0) {
+    list[idx] = { ...list[idx], aplicado };
+    all[dateISO] = list;
+    set(KEYS.symptomTimeline, all);
+  }
+}
+
+// --- Hidratación por día ---
+function getHydration(dateISO = todayISO()) {
+  const all = get(KEYS.hydration, {});
+  return all[dateISO] || 0;
+}
+function addHydration(ml, dateISO = todayISO()) {
+  const all = get(KEYS.hydration, {});
+  all[dateISO] = (all[dateISO] || 0) + ml;
+  set(KEYS.hydration, all);
+  return all[dateISO];
+}
+
+// --- Línea temporal de comidas del día ---
+function getDailyMeals(dateISO = todayISO()) {
+  const all = get(KEYS.dailyMeals, {});
+  return all[dateISO] || [];
+}
+function saveDailyMeals(list, dateISO = todayISO()) {
+  const all = get(KEYS.dailyMeals, {});
+  all[dateISO] = list;
+  set(KEYS.dailyMeals, all);
+  return list;
+}
+function updateDailyMeal(id, patch, dateISO = todayISO()) {
+  const list = getDailyMeals(dateISO).map((m) => (m.id === id ? { ...m, ...patch } : m));
+  saveDailyMeals(list, dateISO);
+  return list;
+}
+function addDailyMeal(meal, dateISO = todayISO()) {
+  const list = getDailyMeals(dateISO);
+  const item = { id: uid(), estado: "pendiente", ...meal };
+  list.push(item);
+  saveDailyMeals(list, dateISO);
+  return item;
+}
+
+// --- Valoración posterior de comidas ---
+function getMealFeedback() {
+  return get(KEYS.mealFeedback, []);
+}
+function addMealFeedback(data) {
+  const list = getMealFeedback();
+  const item = { id: uid(), fecha: todayISO(), hora: new Date().toTimeString().slice(0, 5), timestamp: Date.now(), ...data };
+  list.unshift(item);
+  set(KEYS.mealFeedback, list);
+  return item;
+}
+
+// --- Nevera, congelador y despensa ---
+function getPantry() {
+  return get(KEYS.pantry, []);
+}
+function addPantryItem(item) {
+  const list = getPantry();
+  const entry = { id: uid(), fechaAnadido: todayISO(), cantidad: 1, ...item };
+  list.push(entry);
+  set(KEYS.pantry, list);
+  return entry;
+}
+function updatePantryItem(id, patch) {
+  const list = getPantry().map((p) => (p.id === id ? { ...p, ...patch } : p));
+  set(KEYS.pantry, list);
+}
+function deletePantryItem(id) {
+  set(KEYS.pantry, getPantry().filter((p) => p.id !== id));
+}
+function consumePantryItems(ids) {
+  const list = getPantry().filter((p) => !ids.includes(p.id));
+  set(KEYS.pantry, list);
+}
+
+// --- Calendario menstrual (opcional) ---
+function getCycleEntries() {
+  return get(KEYS.cycle, []);
+}
+function addCycleEntry(entry) {
+  const list = getCycleEntries();
+  list.push({ id: uid(), fecha: todayISO(), ...entry });
+  list.sort((a, b) => a.fecha.localeCompare(b.fecha));
+  set(KEYS.cycle, list);
+}
+
+// --- Productos escaneados (código de barras / Open Food Facts) ---
+function getScannedProducts() {
+  return get(KEYS.scannedProducts, {});
+}
+function saveScannedProduct(barcode, product) {
+  const all = getScannedProducts();
+  all[barcode] = { ...product, consultadoEl: Date.now() };
+  set(KEYS.scannedProducts, all);
+}
+
+// --- Diario digestivo detallado (varias entradas por día posibles) ---
+function getDiaryEntries() {
+  return get(KEYS.diary, []);
+}
+
+function addDiaryEntry(entry) {
+  const list = getDiaryEntries();
+  const item = { id: uid(), fecha: todayISO(), hora: new Date().toTimeString().slice(0, 5), ...entry };
+  list.unshift(item);
+  set(KEYS.diary, list);
+  return item;
+}
+
+function updateDiaryEntry(id, patch) {
+  const list = getDiaryEntries().map((e) => (e.id === id ? { ...e, ...patch } : e));
+  set(KEYS.diary, list);
+}
+
+function deleteDiaryEntry(id) {
+  set(KEYS.diary, getDiaryEntries().filter((e) => e.id !== id));
+}
+
+// --- Peso ---
+function getWeightLog() {
+  return get(KEYS.weight, []);
+}
+function addWeight(kg, dateISO = todayISO()) {
+  const list = getWeightLog().filter((w) => w.fecha !== dateISO);
+  list.push({ fecha: dateISO, kg });
+  list.sort((a, b) => a.fecha.localeCompare(b.fecha));
+  set(KEYS.weight, list);
+}
+
+// --- Medicación ---
+function getMeds() {
+  return get(KEYS.meds, []);
+}
+function saveMeds(list) {
+  set(KEYS.meds, list);
+}
+function getMedLog() {
+  return get(KEYS.medLog, []);
+}
+function logMedTaken(medId, dateISO = todayISO()) {
+  const log = getMedLog();
+  const key = `${medId}_${dateISO}`;
+  if (log.find((l) => l.key === key)) return;
+  log.push({ key, medId, fecha: dateISO, hora: new Date().toTimeString().slice(0, 5) });
+  set(KEYS.medLog, log);
+}
+function unlogMedTaken(medId, dateISO = todayISO()) {
+  const key = `${medId}_${dateISO}`;
+  set(KEYS.medLog, getMedLog().filter((l) => l.key !== key));
+}
+
+// --- Citas y analíticas ---
+function getAppointments() {
+  return get(KEYS.appointments, []).sort((a, b) => a.fecha.localeCompare(b.fecha));
+}
+function saveAppointment(item) {
+  const list = getAppointments();
+  if (item.id) {
+    const idx = list.findIndex((a) => a.id === item.id);
+    if (idx >= 0) list[idx] = item;
+    else list.push(item);
+  } else {
+    item.id = uid();
+    list.push(item);
+  }
+  set(KEYS.appointments, list);
+  return item;
+}
+function deleteAppointment(id) {
+  set(KEYS.appointments, getAppointments().filter((a) => a.id !== id));
+}
+
+function getLabs() {
+  return get(KEYS.labs, []);
+}
+function addLabResult(entry) {
+  const list = getLabs();
+  list.push({ id: uid(), fecha: todayISO(), ...entry });
+  list.sort((a, b) => a.fecha.localeCompare(b.fecha));
+  set(KEYS.labs, list);
+}
+
+// --- Ejercicio ---
+function getExerciseLog() {
+  return get(KEYS.exerciseLog, []);
+}
+function logExerciseCompleted(rutinaId, dateISO = todayISO()) {
+  const log = getExerciseLog();
+  log.push({ id: uid(), rutinaId, fecha: dateISO, hora: new Date().toTimeString().slice(0, 5) });
+  set(KEYS.exerciseLog, log);
+}
+
+// --- Favoritos (recetas/rutinas) ---
+function getFavorites() {
+  return get(KEYS.favorites, { recetas: [], rutinas: [] });
+}
+function toggleFavorite(type, id) {
+  const fav = getFavorites();
+  const list = fav[type] || (fav[type] = []);
+  const idx = list.indexOf(id);
+  if (idx >= 0) list.splice(idx, 1);
+  else list.push(id);
+  set(KEYS.favorites, fav);
+  return list.includes(id);
+}
+
+// --- Tolerancias de alimentos (se recalculan, pero se pueden ajustar a mano) ---
+function getTolerances() {
+  return get(KEYS.tolerances, {});
+}
+function setToleranceOverride(alimento, valor) {
+  const t = getTolerances();
+  t[alimento] = { ...(t[alimento] || {}), manual: valor };
+  set(KEYS.tolerances, t);
+}
+
+// --- Menú semanal / lista de la compra ---
+function getWeekMenu() {
+  return get(KEYS.weekMenu, null);
+}
+function saveWeekMenu(menu) {
+  set(KEYS.weekMenu, menu);
+}
+function getShoppingList() {
+  return get(KEYS.shoppingList, null);
+}
+function saveShoppingList(list) {
+  set(KEYS.shoppingList, list);
+}
+
+// --- Planificador semanal completo (desayuno/comida/merienda/cena x 7 días) ---
+function getWeeklyPlan() {
+  return get(KEYS.weeklyPlan, {});
+}
+function saveWeeklyPlan(plan) {
+  set(KEYS.weeklyPlan, plan);
+}
+
+// --- Sueño (registro manual; no hay acceso a Apple Health/Google Fit desde una PWA web) ---
+function getSleepLog() {
+  return get(KEYS.sleep, []);
+}
+function addSleepEntry(entry, dateISO = todayISO()) {
+  const list = getSleepLog().filter((s) => s.fecha !== dateISO);
+  list.push({ fecha: dateISO, ...entry });
+  list.sort((a, b) => a.fecha.localeCompare(b.fecha));
+  set(KEYS.sleep, list);
+}
+
+// --- Recetario personal (adaptaciones y valoraciones guardadas como receta propia) ---
+function getRecipeBook() {
+  return get(KEYS.recipeBook, []);
+}
+function addPersonalRecipe(entry) {
+  const list = getRecipeBook();
+  const item = { id: uid(), fecha: todayISO(), ...entry };
+  list.unshift(item);
+  set(KEYS.recipeBook, list);
+  return item;
+}
+function deletePersonalRecipe(id) {
+  set(KEYS.recipeBook, getRecipeBook().filter((r) => r.id !== id));
+}
+
+// --- Respuestas del asistente guardadas como favoritas ---
+function getAssistantFavorites() {
+  return get(KEYS.assistantFavorites, []);
+}
+function addAssistantFavorite(entry) {
+  const list = getAssistantFavorites();
+  list.unshift({ id: uid(), fecha: todayISO(), ...entry });
+  set(KEYS.assistantFavorites, list);
+}
+function deleteAssistantFavorite(id) {
+  set(KEYS.assistantFavorites, getAssistantFavorites().filter((f) => f.id !== id));
+}
+
+// --- Tareas saludables del día ---
+function getTasks(dateISO = todayISO()) {
+  const all = get(KEYS.tasks, {});
+  return all[dateISO] || [];
+}
+function saveTasks(tasks, dateISO = todayISO()) {
+  const all = get(KEYS.tasks, {});
+  all[dateISO] = tasks;
+  set(KEYS.tasks, all);
+}
+
+// --- Preguntas para la próxima consulta ---
+function getConsultQuestions() {
+  return get(KEYS.consultQuestions, []);
+}
+function saveConsultQuestions(list) {
+  set(KEYS.consultQuestions, list);
+}
+
+// --- Ajustes (tema, recordatorios, etc.) ---
+function getSettings() {
+  return { tema: "auto", recordatorios: true, paleta: "sage", tamanoTexto: "normal", ...get(KEYS.settings, {}) };
+}
+function saveSettings(partial) {
+  const next = { ...getSettings(), ...partial };
+  set(KEYS.settings, next);
+  return next;
+}
+
+// --- Copia de seguridad: exportar / importar todo ---
+function exportBackup() {
+  const data = {};
+  Object.values(KEYS).forEach((k) => (data[k] = get(k, null)));
+  return {
+    app: "Mi Equilibrio Crohn",
+    version: DB_VERSION,
+    exportadoEl: new Date().toISOString(),
+    data,
+  };
+}
+
+function downloadBackup() {
+  const payload = exportBackup();
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const stamp = todayISO();
+  a.href = url;
+  a.download = `mi-equilibrio-crohn-backup-${stamp}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function importBackup(payload, { merge = false } = {}) {
+  if (!payload || !payload.data) throw new Error("Archivo de copia de seguridad no válido");
+  Object.entries(payload.data).forEach(([key, value]) => {
+    if (value === null || value === undefined) return;
+    if (merge && Array.isArray(value)) {
+      const current = get(key, []);
+      set(key, [...current, ...value]);
+    } else if (merge && typeof value === "object" && !Array.isArray(value)) {
+      set(key, { ...get(key, {}), ...value });
+    } else {
+      set(key, value);
+    }
+  });
+}
+
+function wipeAllData() {
+  Object.values(KEYS).forEach((k) => localStorage.removeItem(DB_PREFIX + k));
+}
+
+window.Store = {
+  KEYS,
+  on,
+  todayISO,
+  uid,
+  getProfile,
+  saveProfile,
+  getCheckin,
+  saveCheckin,
+  getAllCheckins,
+  SINTOMA_KEYS,
+  getSymptomTimeline,
+  addSymptomEntry,
+  getCurrentState,
+  getAllSymptomTimeline,
+  markSymptomEntryApplied,
+  getHydration,
+  addHydration,
+  getDailyMeals,
+  saveDailyMeals,
+  updateDailyMeal,
+  addDailyMeal,
+  getMealFeedback,
+  addMealFeedback,
+  getPantry,
+  addPantryItem,
+  updatePantryItem,
+  deletePantryItem,
+  consumePantryItems,
+  getCycleEntries,
+  addCycleEntry,
+  getScannedProducts,
+  saveScannedProduct,
+  getDiaryEntries,
+  addDiaryEntry,
+  updateDiaryEntry,
+  deleteDiaryEntry,
+  getWeightLog,
+  addWeight,
+  getMeds,
+  saveMeds,
+  getMedLog,
+  logMedTaken,
+  unlogMedTaken,
+  getAppointments,
+  saveAppointment,
+  deleteAppointment,
+  getLabs,
+  addLabResult,
+  getExerciseLog,
+  logExerciseCompleted,
+  getFavorites,
+  toggleFavorite,
+  getTolerances,
+  setToleranceOverride,
+  getWeekMenu,
+  saveWeekMenu,
+  getShoppingList,
+  saveShoppingList,
+  getTasks,
+  saveTasks,
+  getWeeklyPlan,
+  saveWeeklyPlan,
+  getSleepLog,
+  addSleepEntry,
+  getRecipeBook,
+  addPersonalRecipe,
+  deletePersonalRecipe,
+  getAssistantFavorites,
+  addAssistantFavorite,
+  deleteAssistantFavorite,
+  getConsultQuestions,
+  saveConsultQuestions,
+  getSettings,
+  saveSettings,
+  exportBackup,
+  downloadBackup,
+  importBackup,
+  wipeAllData,
+};
