@@ -44,6 +44,22 @@
       window.addEventListener("load", () => {
         navigator.serviceWorker.register("./sw.js").catch((e) => console.warn("No se pudo registrar el service worker", e));
       });
+      // Cuando una nueva versión toma el control (tras actualizar en segundo
+      // plano), avisa y ofrece recargar: así la actualización nunca es
+      // silenciosa ni cambia el comportamiento a mitad de uso sin avisar.
+      let reloading = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (reloading || !appInitialized) return;
+        if (UI && UI.showToast) UI.showToast("Nueva versión instalada ✓");
+        const banner = document.createElement("div");
+        banner.className = "update-banner";
+        banner.innerHTML = `Hay una nueva versión de Mi Equilibrio lista. <button id="reloadUpdateBtn" class="btn small">Recargar ahora</button>`;
+        document.body.appendChild(banner);
+        document.getElementById("reloadUpdateBtn").onclick = () => {
+          reloading = true;
+          location.reload();
+        };
+      });
     }
   }
 

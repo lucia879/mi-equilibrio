@@ -287,8 +287,17 @@ const ViewPerfil = (() => {
       <div class="card">
         <p class="text-sm text-muted">Face ID, contraseña de respaldo, copias de seguridad cifradas y borrado de datos están ahora en "Mi perfil" → <strong>Bloqueo, Face ID y copias de seguridad</strong>.</p>
       </div>
+      <div class="card">
+        <h3>Actualizaciones</h3>
+        <p class="text-sm">Versión instalada: <strong>${window.APP_VERSION || "?"}</strong> (${window.APP_RELEASE_DATE || ""})</p>
+        <button class="btn secondary" id="checkUpdateBtn">🔄 Buscar actualizaciones</button>
+        <div id="updateMsg" class="text-sm text-muted" style="margin-top:6px;"></div>
+        <button class="btn ghost small" id="toggleChangelogBtn" style="margin-top:10px;">Ver novedades de versiones anteriores</button>
+        <div id="changelogBox" style="display:none; margin-top:8px;"></div>
+      </div>
     `;
     document.getElementById("backToPerfil").onclick = () => Router.navigate("perfil");
+    wireUpdates();
     document.getElementById("fTema").onchange = (e) => {
       Store.saveSettings({ tema: e.target.value });
       applyTheme();
@@ -304,6 +313,51 @@ const ViewPerfil = (() => {
     document.getElementById("fModoSencillo").onchange = (e) => {
       Store.saveSettings({ modoSencillo: e.target.value === "si" });
       UI.showToast("Se aplicará la próxima vez que entres en Inicio");
+    };
+  }
+
+  function wireUpdates() {
+    document.getElementById("toggleChangelogBtn").onclick = () => {
+      const box = document.getElementById("changelogBox");
+      const visible = box.style.display !== "none";
+      box.style.display = visible ? "none" : "block";
+      if (!visible) {
+        const changelog = window.APP_CHANGELOG || [];
+        box.innerHTML = changelog
+          .map((c) => `<div class="card flat"><p class="text-sm" style="margin:0 0 4px;"><strong>${UI.escapeHtml(c.version)}</strong></p>
+            <ul class="text-sm text-muted" style="margin:0; padding-left:18px;">${c.notas.map((n) => `<li>${UI.escapeHtml(n)}</li>`).join("")}</ul></div>`)
+          .join("");
+      }
+    };
+    document.getElementById("checkUpdateBtn").onclick = async () => {
+      const msg = document.getElementById("updateMsg");
+      if (!("serviceWorker" in navigator)) {
+        msg.textContent = "Este navegador no admite actualizaciones automáticas en segundo plano.";
+        return;
+      }
+      if (!navigator.onLine) {
+        msg.textContent = "Sin conexión a internet ahora mismo: no se puede comprobar si hay una versión nueva.";
+        return;
+      }
+      msg.textContent = "Buscando actualizaciones…";
+      try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (!reg) {
+          msg.textContent = "No se pudo comprobar (la app no tiene un service worker activo todavía).";
+          return;
+        }
+        let foundUpdate = false;
+        const onUpdateFound = () => { foundUpdate = true; };
+        reg.addEventListener("updatefound", onUpdateFound);
+        await reg.update();
+        await new Promise((r) => setTimeout(r, 1200));
+        reg.removeEventListener("updatefound", onUpdateFound);
+        msg.textContent = foundUpdate
+          ? "Hay una versión nueva descargándose: se aplicará sola en unos segundos y verás un aviso para recargar."
+          : "Ya tienes la última versión disponible.";
+      } catch (e) {
+        msg.textContent = "No se pudo comprobar si hay actualizaciones (" + e.message + ").";
+      }
     };
   }
 
