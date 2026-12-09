@@ -640,6 +640,43 @@ function addLabResult(entry) {
   list.sort((a, b) => a.fecha.localeCompare(b.fecha));
   set(KEYS.labs, list);
 }
+async function deleteLabResult(id) {
+  const list = getLabs();
+  const item = list.find((l) => l.id === id);
+  set(KEYS.labs, list.filter((l) => l.id !== id));
+  if (item && item.documentoId) await deleteLabDocument(item.documentoId);
+}
+
+// --- Documentos de analíticas: foto/imagen del informe, cifrada, en su
+// propio almacén IndexedDB "labDocs" (NO el "photos" de fotos de comida,
+// que usa la Galería). Mismo patrón que savePhoto/getPhotoDataUrl/deletePhoto. ---
+async function saveLabDocument(dataUrl) {
+  if (!dataUrl) return null;
+  const { mime, buf } = CryptoEngine.dataUrlToBytes(dataUrl);
+  const enc = await Auth.encryptBytesRaw(buf);
+  const id = uid();
+  await Db.put("labDocs", {
+    id,
+    mime,
+    iv: enc.iv,
+    data: enc.data,
+    createdAt: Date.now(),
+  });
+  return id;
+}
+
+async function getLabDocumentDataUrl(id) {
+  if (!id) return null;
+  const rec = await Db.get("labDocs", id);
+  if (!rec) return null;
+  const buf = await Auth.decryptBytesRaw(rec.iv, rec.data);
+  return CryptoEngine.bytesToDataUrl(buf, rec.mime || "image/jpeg");
+}
+
+async function deleteLabDocument(id) {
+  if (!id) return;
+  await Db.delete("labDocs", id);
+}
 
 // --- Ejercicio ---
 function getExerciseLog() {
@@ -937,6 +974,10 @@ window.Store = {
   deleteAppointment,
   getLabs,
   addLabResult,
+  deleteLabResult,
+  saveLabDocument,
+  getLabDocumentDataUrl,
+  deleteLabDocument,
   getExerciseLog,
   logExerciseCompleted,
   getFavorites,

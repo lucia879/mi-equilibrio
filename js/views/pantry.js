@@ -214,6 +214,67 @@ const ViewPantry = (() => {
   }
 
   // ---------------- ¿QUÉ PUEDO COCINAR CON LO QUE TENGO? ----------------
+  // Sustituciones de cocina habituales (equivalencias culinarias genéricas, no
+  // recomendaciones médicas: compruébalo siempre contra tu propia tolerancia).
+  const SUSTITUCIONES = {
+    "nata": ["yogur griego", "leche evaporada"],
+    "mantequilla": ["aceite de oliva"],
+    "leche": ["bebida de avena", "leche sin lactosa"],
+    "harina de trigo": ["harina de arroz", "maicena"],
+    "azúcar": ["miel"],
+    "huevo": ["compota de manzana"],
+    "queso rallado": ["levadura nutricional"],
+    "caldo de carne": ["caldo de verduras"],
+    "pan rallado": ["copos de avena molidos"],
+    "vino blanco": ["caldo de pollo con unas gotas de limón"],
+    "chocolate negro": ["cacao puro en polvo con miel"],
+  };
+
+  function diasHastaCaducidad(fechaISO) {
+    if (!fechaISO) return null;
+    const hoy = new Date();
+    hoy.setHours(0, 0, 0, 0);
+    const fecha = new Date(fechaISO + "T00:00:00");
+    if (isNaN(fecha.getTime())) return null;
+    return Math.round((fecha - hoy) / 86400000);
+  }
+
+  // Busca si alguno de los ingredientes que faltan tiene un sustituto disponible en la despensa.
+  function buscarSustitucion(ingredientesFaltantes, pantryNames) {
+    for (const ing of ingredientesFaltantes) {
+      const ingLow = ing.toLowerCase();
+      for (const clave of Object.keys(SUSTITUCIONES)) {
+        if (!ingLow.includes(clave)) continue;
+        const alternativa = SUSTITUCIONES[clave].find((alt) => pantryNames.some((n) => alt.includes(n) || n.includes(alt)));
+        if (alternativa) return { falta: ing, alternativa };
+      }
+    }
+    return null;
+  }
+
+  function addMissingToShoppingList(recId) {
+    const r = RECIPES.find((x) => x.id === recId);
+    if (!r) return;
+    const pantryNames = Store.getPantry().map((p) => p.nombre.toLowerCase());
+    const faltantes = r.ing.filter((ing) => {
+      const ingLow = ing.toLowerCase();
+      if (pantryNames.some((n) => ingLow.includes(n))) return false;
+      const tieneSustituto = Object.keys(SUSTITUCIONES).some(
+        (clave) => ingLow.includes(clave) && SUSTITUCIONES[clave].some((alt) => pantryNames.some((n) => alt.includes(n) || n.includes(alt)))
+      );
+      return !tieneSustituto;
+    });
+    if (!faltantes.length) {
+      UI.showToast("Ya tienes en casa todo lo que necesitas para esta receta");
+      return;
+    }
+    const current = Store.getShoppingList() || {};
+    const next = { ...current };
+    faltantes.forEach((i) => { next[i] = (next[i] || 0) + 1; });
+    Store.saveShoppingList(next);
+    UI.showToast("Ingredientes que faltan añadidos a la lista de la compra");
+  }
+
   function openCookGenerator() {
     UI.openModal(`
       <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
@@ -238,23 +299,41 @@ const ViewPantry = (() => {
     const tiempo = Number(document.getElementById("fTiempo").value);
     const metodo = document.getElementById("fMetodo").value;
     const admitirExtra = document.getElementById("fExtra").checked;
-    const pantryNames = Store.getPantry().map((p) => p.nombre.toLowerCase());
+    const pantryItems = Store.getPantry();
+    const pantryNames = pantryItems.map((p) => p.nombre.toLowerCase());
+    // Productos de la despensa que caducan en 3 días o menos (o ya caducados): se priorizan.
+    const urgentNames = pantryItems
+      .filter((p) => {
+        const dias = diasHastaCaducidad(p.caducidad);
+        return dias !== null && dias <= 3;
+      })
+      .map((p) => p.nombre.toLowerCase());
     const state = Store.getCurrentState();
     const foodKey = state && state.sintomas && state.sintomas.length ? (SYMPTOM_FOOD_GUIDE[state.sintomas[0]] ? state.sintomas[0] : "mantenimiento") : "mantenimiento";
 
     let candidates = RECIPES.map((r) => {
       const ingLower = r.ing.join(" | ").toLowerCase();
       const matched = pantryNames.filter((n) => ingLower.includes(n));
-      return { r, matched: matched.length, total: r.ing.length };
+      const usaUrgente = urgentNames.some((n) => ingLower.includes(n));
+      const faltantes = r.ing.filter((ing) => !pantryNames.some((n) => ing.toLowerCase().includes(n)));
+      const sustitucion = buscarSustitucion(faltantes, pantryNames);
+      // Si falta un ingrediente pero tiene sustituto en casa, la receta cuenta como más completa.
+      const matchedEfectivo = Math.min(r.ing.length, matched.length + (sustitucion ? 1 : 0));
+      return { r, matched: matched.length, total: r.ing.length, matchedEfectivo, usaUrgente, sustitucion };
     }).filter((c) => c.matched > 0);
 
     if (tiempo < 999) candidates = candidates.filter((c) => c.r.t <= tiempo);
     if (metodo === "microondas") candidates = candidates.filter((c) => c.r.pasos.join(" ").toLowerCase().includes("microondas"));
     if (metodo === "freidora") candidates = candidates.filter((c) => c.r.pasos.join(" ").toLowerCase().includes("freidora"));
     if (metodo === "sin_cocinar") candidates = candidates.filter((c) => c.r.t <= 10 && !/horno|cuece|cocina|hervir|sartén/i.test(c.r.pasos.join(" ")));
-    if (!admitirExtra) candidates = candidates.filter((c) => c.matched >= c.total - 1);
+    if (!admitirExtra) candidates = candidates.filter((c) => c.matchedEfectivo >= c.total - 1);
 
-    candidates.sort((a, b) => b.matched / b.total - a.matched / a.total || (foodKey && b.r.estados.includes(foodKey)) - (a.r.estados.includes ? 0 : 0));
+    candidates.sort(
+      (a, b) =>
+        (Number(b.usaUrgente) - Number(a.usaUrgente)) ||
+        (b.matchedEfectivo / b.total - a.matchedEfectivo / a.total) ||
+        ((foodKey && b.r.estados.includes(foodKey)) - (a.r.estados.includes ? 0 : 0))
+    );
     candidates = candidates.slice(0, 6);
 
     const box = document.getElementById("cookResults");
@@ -264,14 +343,26 @@ const ViewPantry = (() => {
     }
     box.innerHTML = candidates
       .map(
-        ({ r, matched, total }) => `<div class="recipe-card" style="cursor:pointer;" data-open-recipe="${r.id}">
+        ({ r, matched, total, usaUrgente, sustitucion }) => `<div class="recipe-card" style="cursor:pointer;" data-open-recipe="${r.id}">
           <div class="recipe-thumb">${r.icon}</div>
-          <div class="recipe-info"><h4>${UI.escapeHtml(r.n)}</h4><div class="recipe-meta">⏱ ${r.t} min · ${matched}/${total} ingredientes en casa</div></div>
+          <div class="recipe-info">
+            <h4>${UI.escapeHtml(r.n)}</h4>
+            <div class="recipe-meta">⏱ ${r.t} min · ${matched}/${total} ingredientes en casa</div>
+            ${usaUrgente ? `<div class="text-sm" style="color:#b45309;">⏰ usa algo que caduca pronto</div>` : ""}
+            ${sustitucion ? `<div class="text-sm text-muted">🔄 puedes sustituir ${UI.escapeHtml(sustitucion.falta)} por ${UI.escapeHtml(sustitucion.alternativa)}</div>` : ""}
+            <button class="btn secondary small" data-add-shopping="${r.id}" style="margin-top:6px;">🛒 Añadir lo que falta a la compra</button>
+          </div>
         </div>`
       )
       .join("");
     box.querySelectorAll("[data-open-recipe]").forEach((el) => {
       el.onclick = () => { UI.closeModal(); ViewAlimentacion.openRecipe(el.dataset.openRecipe); };
+    });
+    box.querySelectorAll("[data-add-shopping]").forEach((btn) => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        addMissingToShoppingList(btn.dataset.addShopping);
+      };
     });
   }
 

@@ -4,7 +4,7 @@
 // persiste lo que se le da.
 const Db = (() => {
   const DB_NAME = "mi-equilibrio-db";
-  const DB_VERSION = 2; // v2: añade el object store "models" (modelos de IA on-device)
+  const DB_VERSION = 3; // v3: añade el object store "labDocs" (documentos de analíticas cifrados)
   let dbPromise = null;
 
   function open() {
@@ -17,6 +17,7 @@ const Db = (() => {
         if (!db.objectStoreNames.contains("photos")) db.createObjectStore("photos", { keyPath: "id" });
         if (!db.objectStoreNames.contains("keys")) db.createObjectStore("keys", { keyPath: "id" });
         if (!db.objectStoreNames.contains("models")) db.createObjectStore("models", { keyPath: "id" });
+        if (!db.objectStoreNames.contains("labDocs")) db.createObjectStore("labDocs", { keyPath: "id" });
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);

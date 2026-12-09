@@ -116,6 +116,19 @@ const ViewPerfil = (() => {
   }
 
   // ---------------- CITAS Y ANALÍTICAS ----------------
+  // Rangos de referencia orientativos de adulto (valores generales conocidos,
+  // no son el rango personal de nadie). outOfRange marca, como mucho, un tono
+  // sutil de aviso en el texto; nunca un icono ni un color de alarma.
+  const LAB_PARAMS = [
+    { key: "calprotectina", label: "Calprotectina fecal", unidad: " µg/g", rango: "<50 normal · 50-150 dudoso · >150 sugiere inflamación", outOfRange: (v) => v > 150 },
+    { key: "pcr", label: "PCR", unidad: " mg/L", rango: "<5", outOfRange: (v) => v >= 5 },
+    { key: "hierro", label: "Hierro", unidad: " µg/dL", rango: "60-170", outOfRange: (v) => v < 60 || v > 170 },
+    { key: "ferritina", label: "Ferritina", unidad: " ng/mL", rango: "20-250", outOfRange: (v) => v < 20 || v > 250 },
+    { key: "b12", label: "Vitamina B12", unidad: " pg/mL", rango: "200-900", outOfRange: (v) => v < 200 || v > 900 },
+    { key: "vitaminaD", label: "Vitamina D", unidad: " ng/mL", rango: "30-100", outOfRange: (v) => v < 30 || v > 100 },
+    { key: "hemoglobina", label: "Hemoglobina", unidad: " g/dL", rango: "12-17.5", outOfRange: (v) => v < 12 || v > 17.5 },
+  ];
+
   function renderCitas(container) {
     container.innerHTML = backBtn() + `
       <div class="card">
@@ -124,6 +137,7 @@ const ViewPerfil = (() => {
       </div>
       <div class="card">
         <div class="row between"><h3 style="margin:0;">Analíticas</h3><button class="btn secondary small" id="addLab">+ Añadir</button></div>
+        <p class="text-sm text-muted">Rangos orientativos generales, no son tu rango personal: coméntalos con tu equipo médico.</p>
         <div id="labList" class="col"></div>
       </div>
     `;
@@ -165,10 +179,71 @@ const ViewPerfil = (() => {
     const list = Store.getLabs().slice().reverse();
     const box = document.getElementById("labList");
     box.innerHTML = list.length
-      ? list.map((l) => `<div class="list-item"><div><strong>${UI.escapeHtml(l.fecha)}</strong>
-          <div class="text-sm text-muted">${["calprotectina","pcr","hierro","ferritina","b12","vitaminaD","hemoglobina"].filter((k) => l[k]).map((k) => `${k}: ${l[k]}`).join(" · ")}</div>
-        </div></div>`).join("")
+      ? list.map((l) => renderLabItem(l)).join("") + renderLabEvolution()
       : `<p class="text-muted text-sm">Sin analíticas registradas.</p>`;
+    box.querySelectorAll("[data-del-lab]").forEach((b) => (b.onclick = async () => {
+      await Store.deleteLabResult(b.dataset.delLab);
+      renderLabList();
+    }));
+    box.querySelectorAll("[data-view-doc]").forEach((b) => (b.onclick = async () => {
+      const lab = list.find((l) => l.id === b.dataset.viewDoc);
+      if (!lab || !lab.documentoId) return;
+      const dataUrl = await Store.getLabDocumentDataUrl(lab.documentoId);
+      UI.openModal(`
+        <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
+        <h2>Documento de analítica</h2>
+        ${dataUrl ? `<img src="${dataUrl}" style="width:100%; border-radius:12px;" />` : `<p class="text-sm text-muted">No se pudo cargar el documento.</p>`}
+      `);
+      document.getElementById("closeModalBtn").onclick = UI.closeModal;
+    }));
+  }
+
+  function renderLabItem(l) {
+    const valores = LAB_PARAMS.filter((p) => l[p.key] !== null && l[p.key] !== undefined && l[p.key] !== "")
+      .map((p) => {
+        const v = Number(l[p.key]);
+        const out = p.outOfRange(v);
+        return `<div class="text-sm"${out ? ' style="color: var(--warn);"' : ""}>${p.label}: <strong>${v}${p.unidad}</strong> <span class="text-muted">(rango orientativo ${p.rango})</span></div>`;
+      }).join("");
+    const extras = (l.extra || [])
+      .filter((e) => e && e.nombre)
+      .map((e) => `<div class="text-sm">${UI.escapeHtml(e.nombre)}: <strong>${UI.escapeHtml(String(e.valor))}${e.unidad ? " " + UI.escapeHtml(e.unidad) : ""}</strong></div>`)
+      .join("");
+    const docBtn = l.documentoId ? `<button class="btn ghost small" data-view-doc="${l.id}" style="margin-top:4px;">📄 Ver documento</button>` : "";
+    return `<div class="list-item" style="align-items:flex-start;">
+        <div style="flex:1;">
+          <strong>${UI.escapeHtml(UI.formatDateLong(l.fecha))}</strong>
+          ${valores}
+          ${extras}
+          ${docBtn}
+        </div>
+        <button class="icon-btn" data-del-lab="${l.id}">🗑️</button>
+      </div>`;
+  }
+
+  // Mini-gráficas de evolución por parámetro (solo si hay 2+ valores
+  // históricos para ese parámetro; si no, simplemente no se muestra).
+  function renderLabEvolution() {
+    const all = Store.getLabs(); // ya viene ordenado por fecha ascendente
+    const charts = LAB_PARAMS.map((p) => {
+      const points = all
+        .filter((l) => l[p.key] !== null && l[p.key] !== undefined && l[p.key] !== "")
+        .map((l) => ({ label: UI.formatDateShort(l.fecha), value: Number(l[p.key]) }));
+      if (points.length < 2) return "";
+      const values = points.map((d) => d.value);
+      const min = Math.min(...values);
+      const max = Math.max(...values);
+      const pad = (max - min) * 0.15 || Math.abs(max) * 0.1 || 1;
+      return `<div style="margin-bottom:10px;">
+        <div class="text-sm" style="margin-bottom:4px;"><strong>${p.label}</strong></div>
+        ${Charts.lineChart({ data: points, min: min - pad, max: max + pad, color: "var(--sage-dark)" })}
+      </div>`;
+    }).join("");
+    if (!charts) return "";
+    return `<div class="card flat" style="margin-top:10px;">
+      <h4 style="margin:0 0 6px;">Evolución</h4>
+      ${charts}
+    </div>`;
   }
 
   function openLabForm() {
@@ -186,11 +261,50 @@ const ViewPerfil = (() => {
         <div class="field"><label>Vitamina D (ng/mL)</label><input type="number" id="fVitD" /></div>
         <div class="field"><label>Hemoglobina (g/dL)</label><input type="number" step="0.1" id="fHb" /></div>
       </div>
-      <button class="btn" id="saveLabBtn">Guardar</button>
+      <h4 style="margin:12px 0 4px;">Otros parámetros (opcional, hasta 3)</h4>
+      <div class="col">
+        ${[0, 1, 2].map((i) => `
+          <div class="grid-2">
+            <div class="field"><label>Nombre ${i + 1}</label><input type="text" id="fExtraNombre${i}" placeholder="Ej. Albúmina" /></div>
+            <div class="field"><label>Valor y unidad</label>
+              <div class="row" style="gap:6px;">
+                <input type="number" step="any" id="fExtraValor${i}" style="flex:1;" />
+                <input type="text" id="fExtraUnidad${i}" placeholder="unidad" style="flex:1;" />
+              </div>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+      <div class="field"><label>Adjuntar foto del informe (opcional)</label>
+        <input type="file" id="fLabDoc" accept="image/*" />
+        <div id="labDocPreview"></div>
+      </div>
+      <button class="btn" id="saveLabBtn" style="margin-top:8px;">Guardar</button>
     `);
     document.getElementById("closeModalBtn").onclick = UI.closeModal;
-    document.getElementById("saveLabBtn").onclick = () => {
-      Store.addLabResult({
+    let labDocDataUrl = null;
+    document.getElementById("fLabDoc").onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) {
+        labDocDataUrl = null;
+        document.getElementById("labDocPreview").innerHTML = "";
+        return;
+      }
+      document.getElementById("labDocPreview").innerHTML = `<p class="text-sm text-muted">Comprimiendo imagen…</p>`;
+      labDocDataUrl = await UI.fileToThumbnail(file, { targetMaxBytes: 220 * 1024, startDim: 1080, minDim: 480 });
+      document.getElementById("labDocPreview").innerHTML = `<img src="${labDocDataUrl}" style="width:100%; border-radius:12px; margin-top:6px;" />`;
+    };
+    document.getElementById("saveLabBtn").onclick = async (ev) => {
+      ev.target.disabled = true;
+      const extra = [0, 1, 2]
+        .map((i) => ({
+          nombre: document.getElementById(`fExtraNombre${i}`).value.trim(),
+          valor: document.getElementById(`fExtraValor${i}`).value,
+          unidad: document.getElementById(`fExtraUnidad${i}`).value.trim(),
+        }))
+        .filter((e) => e.nombre && e.valor !== "");
+      const documentoId = labDocDataUrl ? await Store.saveLabDocument(labDocDataUrl) : null;
+      const entry = {
         fecha: document.getElementById("fFecha").value,
         calprotectina: document.getElementById("fCalp").value || null,
         pcr: document.getElementById("fPcr").value || null,
@@ -199,7 +313,10 @@ const ViewPerfil = (() => {
         b12: document.getElementById("fB12").value || null,
         vitaminaD: document.getElementById("fVitD").value || null,
         hemoglobina: document.getElementById("fHb").value || null,
-      });
+      };
+      if (extra.length) entry.extra = extra.map((e) => ({ nombre: e.nombre, valor: Number(e.valor), unidad: e.unidad }));
+      if (documentoId) entry.documentoId = documentoId;
+      Store.addLabResult(entry);
       UI.closeModal();
       renderLabList();
     };

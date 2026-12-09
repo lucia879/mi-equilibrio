@@ -13,6 +13,9 @@ window.APP_CHANGELOG = [
       "Nuevo modo de privacidad estricta para el escaner de codigo de barras.",
       "Camara y galeria de 'Fotografiar mi comida' separadas en dos botones, con fecha editable y edicion de registros pasados.",
       "Comprobacion de actualizaciones en Mi perfil > Ajustes.",
+      "Analiticas: borrar resultados, rangos orientativos, graficas de evolucion, parametros propios y documento del informe cifrado.",
+      "Generador de recetas de despensa: prioriza lo que caduca pronto, sugiere sustituciones y anade lo que falte a la lista de la compra.",
+      "Boton flotante del asistente reubicado para no tapar otros botones.",
     ],
   },
   {
