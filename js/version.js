@@ -1,9 +1,17 @@
 // Version e historial de cambios de la app, mostrados en Mi perfil >
 // Ajustes. Actualizar APP_VERSION/APP_RELEASE_DATE y anadir una entrada al
 // principio de APP_CHANGELOG en cada publicacion relevante.
-window.APP_VERSION = "2026.12.09c";
+window.APP_VERSION = "2026.12.09d";
 window.APP_RELEASE_DATE = "9 de diciembre de 2026";
 window.APP_CHANGELOG = [
+  {
+    version: "2026.12.09d",
+    notas: [
+      "Corregido definitivamente el solapamiento del boton flotante del asistente: ahora es un boton mas en la cabecera, que nunca se superpone al contenido (antes podia tapar texto o botones al hacer scroll).",
+      "El contador de Almacenamiento se actualiza solo cada vez que entras en esa pantalla, sin necesidad de pulsar 'Recalcular' tras guardar, editar, comprimir o borrar una foto u otro archivo.",
+      "La estimacion de crecimiento futuro ahora usa la calidad de foto que tengas configurada (no un valor fijo de 35KB); si ya tienes 10 fotos o mas, tambien se muestra una segunda prevision basada en el tamano medio real de tus fotos.",
+    ],
+  },
   {
     version: "2026.12.09c",
     notas: [

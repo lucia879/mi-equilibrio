@@ -70,6 +70,12 @@ const ViewAlmacenamiento = (() => {
       </div>
     `;
     document.getElementById("backToPerfil").onclick = () => Router.navigate("perfil");
+    // Se fuerza a recalcular (no se reutiliza lastBreakdown de una visita
+    // anterior) porque entre una visita y otra se puede haber guardado,
+    // editado, comprimido o borrado algo desde OTRA vista (Registrar,
+    // Galería, Analíticas...), y aquí no nos enteramos de eso en el momento;
+    // así el dato siempre es el real al entrar a esta pantalla.
+    lastBreakdown = null;
     renderBreakdown();
     renderAiModelBox();
     renderOcrModelBox();
@@ -94,6 +100,7 @@ const ViewAlmacenamiento = (() => {
     sel.onchange = () => {
       Store.saveSettings({ calidadFotoKB: Number(sel.value) });
       UI.showToast("Calidad de fotos nuevas actualizada");
+      if (lastBreakdown) renderGrowth(lastBreakdown);
     };
   }
 
@@ -281,18 +288,38 @@ const ViewAlmacenamiento = (() => {
     checkLimit(b);
   }
 
+  const FOTOS_SUFICIENTES_PARA_MEDIA = 10;
+
+  function proyeccionHTML(titulo, nota, avgPhotoBytes, fotosDia, medidoTotalBytes) {
+    const perAnio = fotosDia * 365 * avgPhotoBytes;
+    return `<strong>${titulo}</strong> (miniaturas de ~${(avgPhotoBytes / 1024).toFixed(0)} KB cada una, ${nota}):<br>
+      → aprox. ${fmtMb(fotosDia * 30 * avgPhotoBytes)} MB/mes<br>
+      → a <strong>1 año</strong>: ${fmtMb(medidoTotalBytes + perAnio)} MB en total (${fmtMb(perAnio)} MB nuevos)<br>
+      → a <strong>3 años</strong>: ${fmtMb(medidoTotalBytes + perAnio * 3)} MB en total<br>
+      → a <strong>5 años</strong>: ${fmtMb(medidoTotalBytes + perAnio * 5)} MB en total<br>
+      → a <strong>10 años</strong>: ${fmtMb(medidoTotalBytes + perAnio * 10)} MB en total`;
+  }
+
   function renderGrowth(b) {
     const fotosDia = Number(document.getElementById("fotosDia").value) || 0;
-    const avgPhotoBytes = b.fotos.count ? b.fotos.bytes / b.fotos.count : 35 * 1024; // 35KB si todavía no hay fotos reales con las que calcular la media
-    const perAnio = fotosDia * 365 * avgPhotoBytes;
+    const settings = Store.getSettings();
+    // Estimación principal: ligada a la calidad configurada para las fotos
+    // NUEVAS (lo que de verdad determina cuánto pesará lo que se guarde a
+    // partir de ahora), no a la media de las ya guardadas, que puede
+    // incluir fotos antiguas de una calidad distinta (p. ej. de antes de
+    // dic. 2026, antes de que la calidad fuera configurable) y así dar una
+    // cifra que no corresponde a lo que realmente se va a guardar en
+    // adelante.
+    const calidadKB = CALIDAD_OPCIONES.includes(settings.calidadFotoKB) ? settings.calidadFotoKB : 30;
+    const avgPhotoBytes = calidadKB * 1024;
     const box = document.getElementById("growthBox");
-    box.innerHTML = `Con ${fotosDia} foto(s)/día (miniaturas de ~${(avgPhotoBytes / 1024).toFixed(0)} KB cada una, ${b.fotos.count ? "calculado sobre tus fotos reales" : "estimación: aún no tienes fotos guardadas"}):<br>
-      → aprox. <strong>${fmtMb(fotosDia * 30 * avgPhotoBytes)} MB/mes</strong><br>
-      → a <strong>1 año</strong>: ${fmtMb(b.medidoTotalBytes + perAnio)} MB en total (${fmtMb(perAnio)} MB nuevos)<br>
-      → a <strong>3 años</strong>: ${fmtMb(b.medidoTotalBytes + perAnio * 3)} MB en total<br>
-      → a <strong>5 años</strong>: ${fmtMb(b.medidoTotalBytes + perAnio * 5)} MB en total<br>
-      → a <strong>10 años</strong>: ${fmtMb(b.medidoTotalBytes + perAnio * 10)} MB en total<br>
-      <span class="text-sm">(solo fotos nuevas; el resto de datos —registros, diario— pesa muy poco en comparación. No incluye originales si decides conservar alguno en mayor calidad.)</span>`;
+    let html = proyeccionHTML("Según la calidad configurada", "la que se aplicará a las fotos nuevas", avgPhotoBytes, fotosDia, b.medidoTotalBytes);
+    if (b.fotos.count >= FOTOS_SUFICIENTES_PARA_MEDIA) {
+      const realAvgBytes = b.fotos.bytes / b.fotos.count;
+      html += `<br><br>` + proyeccionHTML("Según el tamaño medio real de tus fotos guardadas", `calculado sobre tus ${b.fotos.count} fotos actuales`, realAvgBytes, fotosDia, b.medidoTotalBytes);
+    }
+    html += `<br><br><span class="text-sm">(solo fotos nuevas; el resto de datos —registros, diario— pesa muy poco en comparación. No incluye originales si decides conservar alguno en mayor calidad.)</span>`;
+    box.innerHTML = html;
   }
 
   function wireLimit() {

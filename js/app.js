@@ -29,14 +29,21 @@
   }
 
   function addAssistantFab() {
+    // Antes era un botón flotante (position: fixed) sobre el contenido, lo
+    // que podía tapar texto o botones al hacer scroll (quedaba dentro del
+    // hueco reservado solo al final de cada vista, no durante el scroll).
+    // Ahora vive en la cabecera, junto a los otros dos botones de icono:
+    // la cabecera no se solapa nunca con el contenido porque ocupa su
+    // propio espacio fijo en el layout, no flota sobre él.
     const fab = document.createElement("button");
-    fab.className = "fab";
+    fab.className = "icon-btn";
     fab.id = "assistantFab";
     fab.title = "Asistente";
     fab.setAttribute("aria-label", "Abrir asistente");
     fab.textContent = "💬";
     fab.onclick = () => ViewAsistente.open();
-    document.body.appendChild(fab);
+    const headerActions = document.querySelector(".header-actions");
+    headerActions.insertBefore(fab, headerActions.firstChild);
   }
 
   function registerServiceWorker() {
