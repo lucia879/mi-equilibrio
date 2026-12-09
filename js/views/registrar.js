@@ -56,16 +56,19 @@ const ViewRegistrar = (() => {
     document.getElementById("fFoto").onchange = async (e) => {
       const file = e.target.files[0];
       if (!file) return;
-      fotoDataUrl = await UI.fileToCompressedDataUrl(file);
+      document.getElementById("fotoPreview").innerHTML = `<p class="text-sm text-muted">Comprimiendo foto…</p>`;
+      fotoDataUrl = await UI.fileToThumbnail(file);
       document.getElementById("fotoPreview").innerHTML = `<img src="${fotoDataUrl}" style="width:100%; border-radius:12px; margin:8px 0;" />`;
     };
-    document.getElementById("saveMealBtn").onclick = () => {
+    document.getElementById("saveMealBtn").onclick = async (ev) => {
       const nombre = document.getElementById("fNombre").value || "Comida sin nombre";
       const ingredientes = document.getElementById("fIngredientes").value;
       const coccion = document.getElementById("fCoccion").value;
       const slot = document.getElementById("fSlot").value;
-      const meal = Store.addDailyMeal({ slot, nombre, estado: "registrada", fotoDataUrl, hora: new Date().toTimeString().slice(0, 5) });
-      Store.addDiaryEntry({ comidas: `${nombre}. ${ingredientes} ${coccion ? "(" + coccion + ")" : ""}`.trim(), fotoDataUrl, mealId: meal.id });
+      ev.target.disabled = true;
+      const fotoId = fotoDataUrl ? await Store.savePhoto(fotoDataUrl, { nombre }) : null;
+      const meal = Store.addDailyMeal({ slot, nombre, estado: "registrada", fotoId, hora: new Date().toTimeString().slice(0, 5) });
+      Store.addDiaryEntry({ comidas: `${nombre}. ${ingredientes} ${coccion ? "(" + coccion + ")" : ""}`.trim(), fotoId, mealId: meal.id });
       UI.closeModal();
       UI.showToast("Comida registrada");
       if (Router.getCurrentTab() === "dia") Router.render();

@@ -86,6 +86,19 @@ const CryptoEngine = (() => {
     return JSON.parse(new TextDecoder().decode(buf));
   }
 
+  // --- Conversión data URL <-> bytes, para cifrar fotos (bytes binarios,
+  // no JSON) con encryptBytes/decryptBytes. Pura manipulación de strings,
+  // sin tocar el DOM.
+  function dataUrlToBytes(dataUrl) {
+    const match = /^data:([^;]+);base64,([\s\S]*)$/.exec(dataUrl || "");
+    if (!match) throw new Error("No es un data URL base64 válido");
+    return { mime: match[1], buf: b64ToBuf(match[2]) };
+  }
+
+  function bytesToDataUrl(buf, mime) {
+    return `data:${mime};base64,${bufToB64(buf)}`;
+  }
+
   return {
     randomBytes,
     bufToB64,
@@ -99,6 +112,8 @@ const CryptoEngine = (() => {
     decryptBytes,
     encryptJSON,
     decryptJSON,
+    dataUrlToBytes,
+    bytesToDataUrl,
   };
 })();
 

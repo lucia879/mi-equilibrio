@@ -308,6 +308,16 @@ input[type="range"]::-webkit-slider-thumb {
 .chart-wrap { overflow-x: auto; }
 .chart-wrap svg { display: block; }
 
+.photo-tile {
+  aspect-ratio: 1 / 1;
+  width: 100%;
+  border-radius: 10px;
+  object-fit: cover;
+  cursor: pointer;
+  background: var(--surface-2);
+}
+.photo-tile-month { font-weight: 700; color: var(--sage-dark); margin: 14px 0 8px; }
+
 .list-item {
   display: flex; align-items: center; gap: 12px;
   padding: 12px 0; border-bottom: 1px solid var(--border);

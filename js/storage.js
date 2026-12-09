@@ -138,6 +138,52 @@ async function getStorageBreakdown() {
   };
 }
 
+// --- Fotos de comidas: miniatura cifrada (AES-GCM, clave en memoria tras
+// desbloquear), guardada en su propio almacén IndexedDB "photos", NO dentro
+// de los registros normales. Los registros (comida del día, entrada del
+// diario) solo guardan el `fotoId` como referencia; la imagen en sí se
+// descifra bajo demanda (ver js/photos.js) y nunca se envía a ningún sitio.
+async function savePhoto(dataUrl, { dateISO: fecha = todayISO(), nombre = "" } = {}) {
+  if (!dataUrl) return null;
+  const { mime, buf } = CryptoEngine.dataUrlToBytes(dataUrl);
+  const enc = await Auth.encryptBytesRaw(buf);
+  const id = uid();
+  const sizeBytes = b64Bytes(enc.iv) + b64Bytes(enc.data);
+  await Db.put("photos", {
+    id,
+    dateISO: fecha,
+    nombre,
+    mime,
+    thumbIv: enc.iv,
+    thumbData: enc.data,
+    sizeBytes,
+    createdAt: Date.now(),
+  });
+  return id;
+}
+
+async function getPhotoDataUrl(id) {
+  if (!id) return null;
+  const rec = await Db.get("photos", id);
+  if (!rec) return null;
+  const buf = await Auth.decryptBytesRaw(rec.thumbIv, rec.thumbData);
+  return CryptoEngine.bytesToDataUrl(buf, rec.mime || "image/jpeg");
+}
+
+async function deletePhoto(id) {
+  if (!id) return;
+  await Db.delete("photos", id);
+}
+
+// Lista de metadatos (sin descifrar la imagen) para pintar la galería;
+// js/photos.js descifra cada miniatura bajo demanda tras el render.
+async function getPhotoGallery() {
+  const photos = await Db.getAll("photos");
+  return photos
+    .map((p) => ({ id: p.id, dateISO: p.dateISO, nombre: p.nombre, createdAt: p.createdAt }))
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
 // Migración única desde la versión anterior (localStorage sin cifrar) a la
 // base cifrada en IndexedDB. Se llama justo después de crear la
 // contraseña de respaldo por primera vez, con la caché ya hidratada
@@ -641,14 +687,28 @@ function saveSettings(partial) {
 }
 
 // --- Copia de seguridad: exportar / importar todo ---
-function exportBackup() {
+// Incluye también las fotos (descifradas de su almacén propio y vueltas a
+// cifrar, junto con el resto, bajo la contraseña de la copia de seguridad),
+// para que restaurar en otro dispositivo no deje "huecos" sin imagen.
+async function exportBackup() {
   const data = {};
   Object.values(KEYS).forEach((k) => (data[k] = get(k, null)));
+  const photoRecords = await Db.getAll("photos");
+  const photos = await Promise.all(
+    photoRecords.map(async (p) => ({
+      id: p.id,
+      dateISO: p.dateISO,
+      nombre: p.nombre,
+      createdAt: p.createdAt,
+      dataUrl: await getPhotoDataUrl(p.id),
+    }))
+  );
   return {
     app: "Mi Equilibrio Crohn",
     version: DB_VERSION,
     exportadoEl: new Date().toISOString(),
     data,
+    photos,
   };
 }
 
@@ -669,7 +729,7 @@ function triggerDownload(blob, filename) {
 // que el resto de la app (PBKDF2 + AES-GCM), nunca en texto plano.
 async function downloadEncryptedBackup(password) {
   if (!password || password.length < 6) throw new Error("Usa una contraseña de al menos 6 caracteres para la copia de seguridad.");
-  const payload = exportBackup();
+  const payload = await exportBackup();
   const salt = CryptoEngine.randomBytes(16);
   const iterations = 210000;
   const kek = await CryptoEngine.pbkdf2DeriveKey(password, salt, iterations);
@@ -697,11 +757,11 @@ async function importEncryptedBackup(fileObj, password, { merge = false } = {}) 
   } catch (e) {
     throw new Error("Contraseña incorrecta, o archivo dañado: no se ha podido descifrar la copia de seguridad.");
   }
-  importBackup(payload, { merge });
+  await importBackup(payload, { merge });
   return payload;
 }
 
-function importBackup(payload, { merge = false } = {}) {
+async function importBackup(payload, { merge = false } = {}) {
   if (!payload || !payload.data) throw new Error("Archivo de copia de seguridad no válido");
   Object.entries(payload.data).forEach(([key, value]) => {
     if (value === null || value === undefined) return;
@@ -714,6 +774,27 @@ function importBackup(payload, { merge = false } = {}) {
       set(key, value);
     }
   });
+  // Restaura las fotos con el mismo id que tenían, para que las referencias
+  // (fotoId) guardadas en comidas/diario sigan apuntando a la imagen correcta.
+  for (const p of payload.photos || []) {
+    if (!p || !p.dataUrl) continue;
+    try {
+      const { mime, buf } = CryptoEngine.dataUrlToBytes(p.dataUrl);
+      const enc = await Auth.encryptBytesRaw(buf);
+      await Db.put("photos", {
+        id: p.id,
+        dateISO: p.dateISO,
+        nombre: p.nombre,
+        mime,
+        thumbIv: enc.iv,
+        thumbData: enc.data,
+        sizeBytes: b64Bytes(enc.iv) + b64Bytes(enc.data),
+        createdAt: p.createdAt || Date.now(),
+      });
+    } catch (e) {
+      console.warn("No se pudo restaurar una foto de la copia de seguridad", e);
+    }
+  }
 }
 
 async function wipeAllData() {
@@ -801,6 +882,10 @@ window.Store = {
   saveConsultQuestions,
   getSettings,
   saveSettings,
+  savePhoto,
+  getPhotoDataUrl,
+  deletePhoto,
+  getPhotoGallery,
   exportBackup,
   downloadEncryptedBackup,
   importBackup,

@@ -9,6 +9,7 @@ const ViewPerfil = (() => {
     if (sub === "ajustes") return renderAjustes(container);
     if (sub === "privacidad") return ViewPrivacidad.render(container);
     if (sub === "almacenamiento") return ViewAlmacenamiento.render(container);
+    if (sub === "galeria") return ViewGaleria.render(container);
     renderMain(container);
   }
 
@@ -63,6 +64,7 @@ const ViewPerfil = (() => {
       ${navCard("seguridad", "🚨", "Seguridad médica", "Señales de alarma y cuándo contactar con tu equipo o con urgencias.")}
       ${navCard("privacidad", "🔒", "Bloqueo, Face ID y copias de seguridad", "Face ID, contraseña de respaldo y copias cifradas.")}
       ${navCard("almacenamiento", "📊", "Almacenamiento", "Cuánto ocupa cada tipo de dato, crecimiento estimado y liberar espacio.")}
+      ${navCard("galeria", "📷", "Galería de comidas", "Historial visual de tus fotos de comidas registradas.")}
       ${navCard("ajustes", "⚙️", "Ajustes", "Tema, paleta de colores, tamaño de texto.")}
     `;
 

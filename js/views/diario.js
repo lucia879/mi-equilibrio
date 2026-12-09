@@ -156,8 +156,14 @@ const ViewDiario = (() => {
       return;
     }
     box.innerHTML = entries
-      .map(
-        (e) => `<div class="card flat">
+      .map((e) => {
+        const fotoHtml = e.fotoId
+          ? `<img data-photo-id="${e.fotoId}" style="width:64px;height:64px;object-fit:cover;border-radius:10px;float:right;margin-left:8px;" />`
+          : e.fotoDataUrl
+          ? `<img src="${e.fotoDataUrl}" style="width:64px;height:64px;object-fit:cover;border-radius:10px;float:right;margin-left:8px;" />`
+          : "";
+        return `<div class="card flat">
+          ${fotoHtml}
           <div class="row between">
             <strong>${UI.escapeHtml(e.fecha)} ${UI.escapeHtml(e.hora || "")}</strong>
             <div class="row">
@@ -171,9 +177,10 @@ const ViewDiario = (() => {
           </div>
           ${e.comidas ? `<p class="text-sm" style="margin-top:6px;">🍽️ ${UI.escapeHtml(e.comidas)}</p>` : ""}
           ${e.notas ? `<p class="text-sm text-muted">${UI.escapeHtml(e.notas)}</p>` : ""}
-        </div>`
-      )
+        </div>`;
+      })
       .join("");
+    if (window.Photos) Photos.hydrate(box);
     box.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => openEntryForm(entries.find((e) => e.id === b.dataset.edit))));
     box.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => {
       if (confirm("¿Eliminar esta entrada del diario?")) {

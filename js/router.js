@@ -31,6 +31,7 @@ const Router = (() => {
     view.innerHTML = "";
     try {
       fn(view, params);
+      if (window.Photos) Photos.hydrate(view);
     } catch (e) {
       console.error("Error renderizando", tab, e);
       view.innerHTML = `<div class="empty-state"><div class="big">⚠️</div><p>Ha ocurrido un error al mostrar esta sección.</p></div>`;

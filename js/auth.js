@@ -222,6 +222,7 @@ const Auth = (() => {
     dekKey = null;
     if (lockTimer) clearTimeout(lockTimer);
     if (window.Store && Store.clearCache) Store.clearCache();
+    if (window.Photos && Photos.clearCache) Photos.clearCache();
     if (onLockCallback) onLockCallback();
   }
 
@@ -231,6 +232,7 @@ const Auth = (() => {
     await Db.clear("records");
     await Db.clear("photos");
     if (window.Store && Store.clearCache) Store.clearCache();
+    if (window.Photos && Photos.clearCache) Photos.clearCache();
   }
 
   return {

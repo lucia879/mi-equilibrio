@@ -246,9 +246,14 @@ const ViewMiDia = (() => {
     box.innerHTML = meals
       .map((m) => {
         const r = m.recetaId ? RECIPES.find((x) => x.id === m.recetaId) : null;
+        const fotoHtml = m.fotoId
+          ? `<img data-photo-id="${m.fotoId}" style="width:100%;height:100%;object-fit:cover;border-radius:12px;" />`
+          : m.fotoDataUrl
+          ? `<img src="${m.fotoDataUrl}" style="width:100%;height:100%;object-fit:cover;border-radius:12px;" />`
+          : r ? r.icon : m.icon || "🍽️";
         return `<div class="meal-row">
           <div class="meal-hora">${m.hora || ""}</div>
-          <div class="meal-photo">${m.fotoDataUrl ? `<img src="${m.fotoDataUrl}" style="width:100%;height:100%;object-fit:cover;border-radius:12px;" />` : (r ? r.icon : m.icon || "🍽️")}</div>
+          <div class="meal-photo">${fotoHtml}</div>
           <div class="meal-info">
             <h4>${UI.escapeHtml(m.nombre || (r ? r.n : m.label))}</h4>
             <span class="meal-badge ${m.estado}">${m.estado === "registrada" ? "Registrada" : "Pendiente"}</span>
@@ -260,6 +265,7 @@ const ViewMiDia = (() => {
         </div>`;
       })
       .join("");
+    if (window.Photos) Photos.hydrate(box);
     box.querySelectorAll("[data-change]").forEach((b) => (b.onclick = () => changeMeal(b.dataset.change, today)));
     box.querySelectorAll("[data-done]").forEach((b) => (b.onclick = () => {
       Store.updateDailyMeal(b.dataset.done, { estado: "registrada", hora: new Date().toTimeString().slice(0, 5) }, today);
