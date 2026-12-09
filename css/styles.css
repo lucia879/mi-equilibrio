@@ -346,13 +346,20 @@ input[type="range"]::-webkit-slider-thumb {
 .fab {
   position: fixed;
   bottom: calc(var(--nav-h) + 20px);
-  right: calc(50% - 280px + 20px);
-  width: 54px; height: 54px; border-radius: 50%;
+  left: calc(50% - 280px + 20px);
+  width: 48px; height: 48px; border-radius: 50%;
   background: var(--accent); color: #fff; border: none;
-  font-size: 24px; box-shadow: 0 6px 16px rgba(0,0,0,0.2);
+  font-size: 20px; box-shadow: 0 6px 16px rgba(0,0,0,0.2);
   z-index: 25; cursor: pointer;
+  opacity: 0.88; transition: opacity 0.15s, transform 0.15s;
 }
-@media (max-width: 591px) { .fab { right: 20px; } }
+.fab:hover, .fab:focus-visible, .fab:active { opacity: 1; transform: scale(1.05); }
+/* A la izquierda a propósito: las tarjetas de la app alinean sus botones
+   de acción (Cambiar/Registrar, etc.) a la derecha, así que aquí el FAB
+   tapa menos cosas que a la derecha; aun así, con contenido largo puede
+   coincidir sobre texto (no sobre botones) en algún punto del scroll —
+   por eso también es algo más pequeño y semitransparente en reposo. */
+@media (max-width: 591px) { .fab { left: 20px; } }
 
 .update-banner {
   position: fixed; left: 50%; transform: translateX(-50%);

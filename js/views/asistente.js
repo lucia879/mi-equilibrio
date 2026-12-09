@@ -76,6 +76,11 @@ const ViewAsistente = (() => {
     document.getElementById("chatSendBtn").onclick = send;
     document.getElementById("prefsBtn").onclick = openPreferences;
     document.getElementById("chatInput").addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
+    document.getElementById("chatInput").addEventListener("focus", () => {
+      // En iOS el teclado puede tapar la caja de texto: la desplazamos a la
+      // vista al enfocarla (el teclado no redimensiona el viewport fiable).
+      setTimeout(() => document.getElementById("chatInput").scrollIntoView({ block: "center", behavior: "smooth" }), 300);
+    });
     overlay.querySelectorAll(".quick-q").forEach((q) => (q.onclick = () => { document.getElementById("chatInput").value = q.textContent; send(); }));
     document.getElementById("saveLastBtn").onclick = saveLast;
     document.getElementById("viewFavBtn").onclick = openFavorites;
