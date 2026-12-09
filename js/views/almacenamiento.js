@@ -40,8 +40,9 @@ const ViewAlmacenamiento = (() => {
           <p class="text-sm text-muted" style="margin:0;">Seguro: solo borra la copia local de consultas a Open Food Facts; se puede volver a consultar cuando haga falta.</p>
         </div>
         <div class="col" style="margin-top:10px;">
-          <button class="btn secondary" disabled>🖼️ Comprimir fotos antiguas (próximamente, requiere el pipeline de fotos)</button>
-          <button class="btn secondary" disabled>🔍 Detectar fotos duplicadas (próximamente)</button>
+          <button class="btn secondary" id="compressOldBtn">🖼️ Comprimir fotos antiguas</button>
+          <button class="btn secondary" id="findDupBtn">🔍 Detectar fotos duplicadas</button>
+          <div id="photoToolsMsg" class="text-sm text-muted"></div>
         </div>
       </div>
     `;
@@ -56,6 +57,69 @@ const ViewAlmacenamiento = (() => {
       lastBreakdown = null;
       renderBreakdown();
     };
+    document.getElementById("compressOldBtn").onclick = compressOldPhotos;
+    document.getElementById("findDupBtn").onclick = findDuplicates;
+  }
+
+  async function compressOldPhotos() {
+    const msg = document.getElementById("photoToolsMsg");
+    msg.textContent = "Revisando fotos guardadas…";
+    try {
+      const { procesadas, ahorradoBytes } = await Store.recompressOldPhotos((frac) => {
+        msg.textContent = `Comprimiendo… ${Math.round(frac * 100)}%`;
+      });
+      msg.textContent = procesadas
+        ? `Listo: ${procesadas} foto(s) recomprimida(s), ${fmtMb(ahorradoBytes)} MB liberados. Tus registros y la foto siguen igual, solo pesa menos.`
+        : "No he encontrado fotos por encima del tamaño objetivo actual: ya están todas comprimidas.";
+      lastBreakdown = null;
+      renderBreakdown();
+      Photos.clearCache();
+    } catch (e) {
+      msg.textContent = "No se ha podido completar la compresión: " + e.message;
+    }
+  }
+
+  async function findDuplicates() {
+    const msg = document.getElementById("photoToolsMsg");
+    msg.textContent = "Comparando fotos…";
+    try {
+      const grupos = await Store.findDuplicatePhotos((frac) => {
+        msg.textContent = `Comparando… ${Math.round(frac * 100)}%`;
+      });
+      msg.textContent = "";
+      showDuplicatesModal(grupos);
+    } catch (e) {
+      msg.textContent = "No se ha podido completar la comparación: " + e.message;
+    }
+  }
+
+  function showDuplicatesModal(grupos) {
+    UI.openModal(`
+      <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
+      <h2>🔍 Posibles fotos duplicadas</h2>
+      <p class="text-sm text-muted">Comparación por parecido visual, hecha en tu dispositivo. Nada se borra solo: revisa cada grupo y borra tú la que sobre, si quieres.</p>
+      ${grupos.length ? grupos.map((g, gi) => `
+        <div class="card flat">
+          <p class="text-sm" style="margin-top:0;">Grupo ${gi + 1} (${g.length} fotos parecidas)</p>
+          <div class="row wrap" style="gap:8px;">
+            ${g.map((p) => `<div style="text-align:center;">
+              <img data-photo-id="${p.id}" style="width:64px;height:64px;object-fit:cover;border-radius:8px;" />
+              <div class="text-sm text-muted">${p.dateISO || ""}</div>
+              <button class="btn ghost small" data-del-photo="${p.id}">🗑️ Borrar esta</button>
+            </div>`).join("")}
+          </div>
+        </div>`).join("") : `<p class="text-muted text-sm">No he encontrado fotos que se parezcan lo suficiente como para ser duplicadas.</p>`}
+    `);
+    document.getElementById("closeModalBtn").onclick = UI.closeModal;
+    document.querySelectorAll("[data-del-photo]").forEach((btn) => {
+      btn.onclick = async () => {
+        if (!confirm("¿Borrar esta foto? El registro de la comida se conserva, solo se borra la imagen.")) return;
+        await Store.deletePhoto(btn.dataset.delPhoto);
+        btn.closest("div").remove();
+        UI.showToast("Foto borrada");
+        lastBreakdown = null;
+      };
+    });
   }
 
   async function renderAiModelBox() {
@@ -131,11 +195,14 @@ const ViewAlmacenamiento = (() => {
   function renderGrowth(b) {
     const fotosDia = Number(document.getElementById("fotosDia").value) || 0;
     const avgPhotoBytes = b.fotos.count ? b.fotos.bytes / b.fotos.count : 35 * 1024; // 35KB si todavía no hay fotos reales con las que calcular la media
-    const perMes = fotosDia * 30 * avgPhotoBytes;
     const perAnio = fotosDia * 365 * avgPhotoBytes;
     const box = document.getElementById("growthBox");
     box.innerHTML = `Con ${fotosDia} foto(s)/día (miniaturas de ~${(avgPhotoBytes / 1024).toFixed(0)} KB cada una, ${b.fotos.count ? "calculado sobre tus fotos reales" : "estimación: aún no tienes fotos guardadas"}):<br>
-      → aprox. <strong>${fmtMb(perMes)} MB/mes</strong>, <strong>${fmtMb(perAnio)} MB/año</strong> (solo miniaturas; no incluye originales si decides conservar alguno).`;
+      → aprox. <strong>${fmtMb(fotosDia * 30 * avgPhotoBytes)} MB/mes</strong><br>
+      → a <strong>1 año</strong>: ${fmtMb(b.medidoTotalBytes + perAnio)} MB en total (${fmtMb(perAnio)} MB nuevos)<br>
+      → a <strong>3 años</strong>: ${fmtMb(b.medidoTotalBytes + perAnio * 3)} MB en total<br>
+      → a <strong>5 años</strong>: ${fmtMb(b.medidoTotalBytes + perAnio * 5)} MB en total<br>
+      <span class="text-sm">(solo fotos nuevas; el resto de datos —registros, diario— pesa muy poco en comparación. No incluye originales si decides conservar alguno en mayor calidad.)</span>`;
   }
 
   function wireLimit() {

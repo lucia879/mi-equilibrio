@@ -175,6 +175,65 @@ async function deletePhoto(id) {
   await Db.delete("photos", id);
 }
 
+// Recomprime en el sitio las fotos guardadas por encima del tamaño objetivo
+// actual (por ejemplo, de una versión anterior de la app). Conserva el
+// mismo id, fecha y nombre; solo sustituye los bytes de la imagen.
+async function recompressOldPhotos(onProgress) {
+  const TARGET_BYTES = 60 * 1024;
+  const all = await Db.getAll("photos");
+  const candidatos = all.filter((p) => (p.sizeBytes || 0) > TARGET_BYTES);
+  let ahorradoBytes = 0;
+  for (let i = 0; i < candidatos.length; i++) {
+    const p = candidatos[i];
+    const buf = await Auth.decryptBytesRaw(p.thumbIv, p.thumbData);
+    const dataUrl = CryptoEngine.bytesToDataUrl(buf, p.mime || "image/jpeg");
+    const recomprimido = await UI.dataUrlToThumbnail(dataUrl, { targetMaxBytes: 50 * 1024 });
+    const { buf: newBuf } = CryptoEngine.dataUrlToBytes(recomprimido);
+    const enc = await Auth.encryptBytesRaw(newBuf);
+    const nuevoTamano = b64Bytes(enc.iv) + b64Bytes(enc.data);
+    ahorradoBytes += (p.sizeBytes || 0) - nuevoTamano;
+    await Db.put("photos", { ...p, thumbIv: enc.iv, thumbData: enc.data, sizeBytes: nuevoTamano });
+    if (onProgress) onProgress((i + 1) / candidatos.length);
+  }
+  return { procesadas: candidatos.length, ahorradoBytes: Math.max(0, ahorradoBytes) };
+}
+
+// Agrupa fotos casi idénticas (hash perceptivo, sin enviar nada fuera del
+// dispositivo) para que puedas revisarlas y borrar la que sobre tú misma;
+// nunca borra nada automáticamente.
+async function findDuplicatePhotos(onProgress) {
+  const all = await Db.getAll("photos");
+  const withHash = [];
+  for (let i = 0; i < all.length; i++) {
+    const p = all[i];
+    try {
+      const buf = await Auth.decryptBytesRaw(p.thumbIv, p.thumbData);
+      const dataUrl = CryptoEngine.bytesToDataUrl(buf, p.mime || "image/jpeg");
+      const { hash, avgColor } = await UI.computeDHash(dataUrl);
+      withHash.push({ id: p.id, dateISO: p.dateISO, nombre: p.nombre, hash, avgColor });
+    } catch (e) {
+      // foto ilegible/corrupta: se ignora en la detección, no bloquea el resto
+    }
+    if (onProgress) onProgress((i + 1) / all.length);
+  }
+  const used = new Set();
+  const grupos = [];
+  for (let i = 0; i < withHash.length; i++) {
+    if (used.has(withHash[i].id)) continue;
+    const grupo = [withHash[i]];
+    for (let j = i + 1; j < withHash.length; j++) {
+      if (used.has(withHash[j].id)) continue;
+      const parecidas = UI.hammingDistance(withHash[i].hash, withHash[j].hash) <= 4 && UI.colorDistance(withHash[i].avgColor, withHash[j].avgColor) <= 25;
+      if (parecidas) {
+        grupo.push(withHash[j]);
+        used.add(withHash[j].id);
+      }
+    }
+    if (grupo.length > 1) { grupos.push(grupo); used.add(withHash[i].id); }
+  }
+  return grupos;
+}
+
 // Lista de metadatos (sin descifrar la imagen) para pintar la galería;
 // js/photos.js descifra cada miniatura bajo demanda tras el render.
 async function getPhotoGallery() {
@@ -678,7 +737,7 @@ function saveConsultQuestions(list) {
 
 // --- Ajustes (tema, recordatorios, etc.) ---
 function getSettings() {
-  return { tema: "auto", recordatorios: true, paleta: "sage", tamanoTexto: "normal", ...get(KEYS.settings, {}) };
+  return { tema: "auto", recordatorios: true, paleta: "sage", tamanoTexto: "normal", limiteAlmacenamientoMb: 500, ...get(KEYS.settings, {}) };
 }
 function saveSettings(partial) {
   const next = { ...getSettings(), ...partial };
@@ -886,6 +945,8 @@ window.Store = {
   getPhotoDataUrl,
   deletePhoto,
   getPhotoGallery,
+  recompressOldPhotos,
+  findDuplicatePhotos,
   exportBackup,
   downloadEncryptedBackup,
   importBackup,

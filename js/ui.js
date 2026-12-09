@@ -126,46 +126,100 @@ const UI = (() => {
   // acercarse al rango objetivo (por defecto 20-50 KB), para que las fotos
   // de comida no infructífero el almacenamiento del dispositivo. No
   // garantiza el mínimo (una foto muy simple puede pesar menos), solo
-  // evita superar el máximo.
-  function fileToThumbnail(file, { targetMaxBytes = 50 * 1024, startDim = 640, minDim = 240 } = {}) {
+  // evita superar el máximo. El re-encode en canvas también descarta, como
+  // efecto colateral, cualquier metadato EXIF/GPS del original.
+  function renderThumbnailFromImage(img, { targetMaxBytes = 50 * 1024, startDim = 640, minDim = 240 } = {}) {
+    const render = (dim, quality) => {
+      let { width, height } = img;
+      if (width > height && width > dim) { height = Math.round((height * dim) / width); width = dim; }
+      else if (height > dim) { width = Math.round((width * dim) / height); height = dim; }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext("2d").drawImage(img, 0, 0, width, height);
+      return canvas.toDataURL("image/jpeg", quality);
+    };
+    let dim = startDim;
+    let quality = 0.72;
+    let dataUrl = render(dim, quality);
+    let bytes = Math.floor((dataUrl.length * 3) / 4);
+    let attempts = 0;
+    while (bytes > targetMaxBytes && attempts < 7) {
+      if (quality > 0.35) quality -= 0.12;
+      else dim = Math.max(minDim, Math.round(dim * 0.82));
+      dataUrl = render(dim, quality);
+      bytes = Math.floor((dataUrl.length * 3) / 4);
+      attempts++;
+    }
+    return dataUrl;
+  }
+
+  function loadImage(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onerror = reject;
+      img.onload = () => resolve(img);
+      img.src = src;
+    });
+  }
+
+  function fileToThumbnail(file, opts = {}) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onerror = reject;
-      reader.onload = () => {
-        const img = new Image();
-        img.onerror = reject;
-        img.onload = () => {
-          const render = (dim, quality) => {
-            let { width, height } = img;
-            if (width > height && width > dim) { height = Math.round((height * dim) / width); width = dim; }
-            else if (height > dim) { width = Math.round((width * dim) / height); height = dim; }
-            const canvas = document.createElement("canvas");
-            canvas.width = width;
-            canvas.height = height;
-            canvas.getContext("2d").drawImage(img, 0, 0, width, height);
-            return canvas.toDataURL("image/jpeg", quality);
-          };
-          let dim = startDim;
-          let quality = 0.72;
-          let dataUrl = render(dim, quality);
-          let bytes = Math.floor((dataUrl.length * 3) / 4);
-          let attempts = 0;
-          while (bytes > targetMaxBytes && attempts < 7) {
-            if (quality > 0.35) quality -= 0.12;
-            else dim = Math.max(minDim, Math.round(dim * 0.82));
-            dataUrl = render(dim, quality);
-            bytes = Math.floor((dataUrl.length * 3) / 4);
-            attempts++;
-          }
-          resolve(dataUrl);
-        };
-        img.src = reader.result;
-      };
+      reader.onload = () => loadImage(reader.result).then((img) => resolve(renderThumbnailFromImage(img, opts)), reject);
       reader.readAsDataURL(file);
     });
   }
 
-  return { escapeHtml, showToast, openModal, closeModal, formatDateLong, formatDateShort, statusFromCheckin, statusLabel, el, debounce, clamp, fileToCompressedDataUrl, fileToThumbnail };
+  // Igual que fileToThumbnail pero partiendo de un dataURL ya en memoria
+  // (usado para recomprimir fotos ya guardadas, sin pasar por un <input>).
+  async function dataUrlToThumbnail(dataUrl, opts = {}) {
+    const img = await loadImage(dataUrl);
+    return renderThumbnailFromImage(img, opts);
+  }
+
+  // Hash perceptivo (dHash de 8x8 en luminancia, 64 bits) + una firma de
+  // color de baja resolución, para detectar fotos duplicadas o casi
+  // idénticas sin comparar el contenido byte a byte. El dHash por sí solo
+  // es ciego al color (dos fotos con el mismo encuadre pero distinto tono
+  // podrían compartir hash de luminancia); por eso se exige también que el
+  // color medio sea parecido antes de considerarlas duplicadas. Nada de
+  // esto es reversible a la imagen original: no expone nada sensible.
+  async function computeDHash(dataUrl) {
+    const img = await loadImage(dataUrl);
+    const w = 9, h = 8;
+    const canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0, w, h);
+    const { data } = ctx.getImageData(0, 0, w, h);
+    const gray = [];
+    let rSum = 0, gSum = 0, bSum = 0, n = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      gray.push(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+      rSum += data[i]; gSum += data[i + 1]; bSum += data[i + 2]; n++;
+    }
+    let hash = "";
+    for (let row = 0; row < h; row++) {
+      for (let col = 0; col < w - 1; col++) {
+        hash += gray[row * w + col] > gray[row * w + col + 1] ? "1" : "0";
+      }
+    }
+    return { hash, avgColor: [rSum / n, gSum / n, bSum / n] };
+  }
+
+  function hammingDistance(a, b) {
+    let d = 0;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d++;
+    return d;
+  }
+
+  function colorDistance(a, b) {
+    return Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
+  }
+
+  return { escapeHtml, showToast, openModal, closeModal, formatDateLong, formatDateShort, statusFromCheckin, statusLabel, el, debounce, clamp, fileToCompressedDataUrl, fileToThumbnail, dataUrlToThumbnail, computeDHash, hammingDistance, colorDistance };
 })();
 
 window.UI = UI;
