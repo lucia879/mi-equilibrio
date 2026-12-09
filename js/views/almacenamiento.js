@@ -30,8 +30,13 @@ const ViewAlmacenamiento = (() => {
       </div>
       <div class="card">
         <h3>Reconocimiento de alimentos (IA local)</h3>
-        <p class="text-sm text-muted">Sugiere un nombre aproximado al fotografiar una comida. Corre siempre en tu dispositivo: ninguna foto sale de él. No es específico de platos cocinados (modelo genérico MobileNet): trátalo como una sugerencia a revisar, nunca como un hecho.</p>
+        <p class="text-sm text-muted">Sugiere un nombre aproximado al fotografiar una comida o un producto de despensa (modelo especializado en ~2.000 platos, Google). Corre siempre en tu dispositivo: ninguna foto sale de él. Trátalo como una sugerencia a revisar, nunca como un hecho.</p>
         <div id="aiModelBox">Comprobando...</div>
+      </div>
+      <div class="card">
+        <h3>Reconocimiento de texto (OCR local)</h3>
+        <p class="text-sm text-muted">Propone valores al adjuntar una foto o PDF de una analítica, en "Mi perfil → Citas → Analíticas". Corre siempre en tu dispositivo: ningún documento sale de él. Nunca inventa un valor ni sustituye lo que ya hayas escrito a mano.</p>
+        <div id="ocrModelBox">Comprobando...</div>
       </div>
       <div class="card">
         <h3>Liberar espacio</h3>
@@ -49,6 +54,7 @@ const ViewAlmacenamiento = (() => {
     document.getElementById("backToPerfil").onclick = () => Router.navigate("perfil");
     renderBreakdown();
     renderAiModelBox();
+    renderOcrModelBox();
     wireLimit();
     document.getElementById("fotosDia").oninput = () => renderBreakdown(); // recalcula proyección sin repetir la medición
     document.getElementById("clearCacheBtn").onclick = () => {
@@ -152,6 +158,40 @@ const ViewAlmacenamiento = (() => {
       UI.showToast("Modelo de IA borrado");
       lastBreakdown = null;
       renderAiModelBox();
+      renderBreakdown();
+    };
+  }
+
+  async function renderOcrModelBox() {
+    const box = document.getElementById("ocrModelBox");
+    if (!box) return;
+    const activado = await Ocr.isAvailable();
+    if (!activado) {
+      box.innerHTML = `<button class="btn secondary" id="ocrActivarBtn">🔎 Activar (reconoce texto en español, descarga ~2,2MB, una sola vez)</button>`;
+      document.getElementById("ocrActivarBtn").onclick = async () => {
+        if (!confirm("¿Descargar el paquete de reconocimiento de texto en español (~2,2MB)? Necesitas conexión a internet solo ahora; no se envía ningún documento a ningún sitio.")) return;
+        box.innerHTML = `<p class="text-sm text-muted">Descargando… 0%</p>`;
+        try {
+          await Ocr.downloadModel((frac) => { box.innerHTML = `<p class="text-sm text-muted">Descargando… ${Math.round(frac * 100)}%</p>`; });
+          UI.showToast("Reconocimiento de texto activado");
+          lastBreakdown = null;
+          renderOcrModelBox();
+          renderBreakdown();
+        } catch (err) {
+          box.innerHTML = `<p class="text-sm text-muted">No se pudo activar (${err.message}).</p>`;
+        }
+      };
+      return;
+    }
+    box.innerHTML = `
+      <p class="text-sm" style="color: var(--success, #2e8b57);">✓ Activado</p>
+      <button class="btn ghost small" id="ocrBorrarBtn">Desactivar y borrar el paquete</button>`;
+    document.getElementById("ocrBorrarBtn").onclick = async () => {
+      if (!confirm("¿Borrar el paquete de reconocimiento de texto? Tus analíticas ya guardadas no se ven afectadas; podrás volver a activarlo cuando quieras.")) return;
+      await Ocr.deleteModel();
+      UI.showToast("Paquete de OCR borrado");
+      lastBreakdown = null;
+      renderOcrModelBox();
       renderBreakdown();
     };
   }

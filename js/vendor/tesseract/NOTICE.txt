@@ -1,0 +1,15 @@
+Tesseract.js (motor OCR, compilado a WebAssembly)
+==================================================
+
+Redistribuye, SIN MODIFICAR, los ficheros de distribución ya compilados de:
+  - tesseract.js 7.0.0        (tesseract.esm.min.js, worker.min.js)
+  - tesseract.js-core 6.1.2   (tesseract-core-simd-lstm.js/.wasm — variante
+                                SIMD + solo motor LSTM, sin el motor legacy,
+                                la más ligera y rápida adecuada para Safari
+                                moderno en iPhone)
+
+Autor:   proyecto Tesseract.js / Tesseract OCR (Google y comunidad)
+Licencia: Apache License, Version 2.0
+
+Usado en js/ocr.js para reconocer texto en fotos o PDF de analíticas,
+siempre en el dispositivo, nunca enviando el documento a ningún servidor.

@@ -24,10 +24,12 @@
 // usuario pulsa "Activar" de forma explícita. Una vez descargada, se
 // cifra (mismo esquema AES-GCM que el resto de la app) y se guarda en el
 // almacén IndexedDB "models"; en usos posteriores se carga desde ahí, sin
-// red. El motor LiteRT.js (js/vendor/litert/) y las etiquetas
-// (js/vendor/food-v2-labels.js) están vendorizados localmente (no se
-// cargan desde ningún CDN): se inyectan bajo demanda la primera vez que
-// hace falta, para no afectar a quien no use esta función opcional.
+// red. El motor LiteRT.js (js/vendor/litert/), las etiquetas en inglés
+// (js/vendor/food-v2-labels.js) y su traducción al español mediante
+// diccionario local (js/vendor/food-v2-labels-es.js, sin API externa)
+// están vendorizados localmente (no se cargan desde ningún CDN): se
+// inyectan bajo demanda la primera vez que hace falta, para no afectar a
+// quien no use esta función opcional.
 const AiFood = (() => {
   const MODEL_ID = "food-reco-v2-aiy";
   const OLD_MODEL_IDS = ["food-reco-v1"]; // modelo anterior (MobileNet genérico): se borra si quedaba descargado
@@ -45,16 +47,27 @@ const AiFood = (() => {
   let cachedCompiledModel = null;
   let labelsLoadPromise = null;
 
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = src;
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error("No se pudieron cargar las etiquetas del modelo."));
+      document.head.appendChild(s);
+    });
+  }
+
+  // Las etiquetas en español (js/vendor/food-v2-labels-es.js) son una
+  // traducción local mediante diccionario fijo (ver dentro del propio
+  // archivo); si una etiqueta no tiene traducción confiable queda como
+  // cadena vacía y se usa el nombre original en inglés, nunca inventado.
   function ensureLabels() {
     if (window.FOOD_V2_LABELS) return Promise.resolve();
     if (!labelsLoadPromise) {
-      labelsLoadPromise = new Promise((resolve, reject) => {
-        const s = document.createElement("script");
-        s.src = "js/vendor/food-v2-labels.js";
-        s.onload = () => resolve();
-        s.onerror = () => reject(new Error("No se pudieron cargar las etiquetas del modelo."));
-        document.head.appendChild(s);
-      });
+      labelsLoadPromise = Promise.all([
+        loadScript("js/vendor/food-v2-labels.js"),
+        loadScript("js/vendor/food-v2-labels-es.js"),
+      ]);
     }
     return labelsLoadPromise;
   }
@@ -171,12 +184,20 @@ const AiFood = (() => {
     const raw = await output.data();
     output.delete();
     const labels = window.FOOD_V2_LABELS || [];
+    const labelsEs = window.FOOD_V2_LABELS_ES || [];
     const scored = Array.from(raw, (v, i) => ({ i, score: v * OUTPUT_SCALE }));
     scored.sort((a, b) => b.score - a.score);
     return scored
       .filter((s) => s.i !== 0) // clase 0 = fondo/sin plato, no es una sugerencia útil
       .slice(0, 3)
-      .map(({ i, score }) => ({ label: labels[i] || `plato ${i}`, score }));
+      .map(({ i, score }) => {
+        const original = labels[i] || `plato ${i}`;
+        const es = labelsEs[i];
+        const label = es || original;
+        return es && es !== original
+          ? { label, score, labelOriginal: original }
+          : { label, score };
+      });
   }
 
   function withTimeout(promise, ms) {

@@ -275,25 +275,103 @@ const ViewPerfil = (() => {
           </div>
         `).join("")}
       </div>
-      <div class="field"><label>Adjuntar foto del informe (opcional)</label>
-        <input type="file" id="fLabDoc" accept="image/*" />
+      <div class="field"><label>Adjuntar foto o PDF del informe (opcional)</label>
+        <input type="file" id="fLabDoc" accept="image/*,application/pdf" />
+        <p class="text-sm text-muted" style="margin:4px 0 0;">El reconocimiento automático de texto (OCR) es opcional, corre en tu propio dispositivo y solo propone sugerencias editables; nunca inventa valores ni interpreta el resultado.</p>
         <div id="labDocPreview"></div>
       </div>
       <button class="btn" id="saveLabBtn" style="margin-top:8px;">Guardar</button>
     `);
     document.getElementById("closeModalBtn").onclick = UI.closeModal;
     let labDocDataUrl = null;
+    let lastAttachedFile = null;
     document.getElementById("fLabDoc").onchange = async (e) => {
       const file = e.target.files[0];
       if (!file) {
         labDocDataUrl = null;
+        lastAttachedFile = null;
         document.getElementById("labDocPreview").innerHTML = "";
         return;
       }
-      document.getElementById("labDocPreview").innerHTML = `<p class="text-sm text-muted">Comprimiendo imagen…</p>`;
-      labDocDataUrl = await UI.fileToThumbnail(file, { targetMaxBytes: 220 * 1024, startDim: 1080, minDim: 480 });
-      document.getElementById("labDocPreview").innerHTML = `<img src="${labDocDataUrl}" style="width:100%; border-radius:12px; margin-top:6px;" />`;
+      lastAttachedFile = file;
+      document.getElementById("labDocPreview").innerHTML = `<p class="text-sm text-muted">Comprimiendo…</p>`;
+      if (Ocr.isPdf(file)) {
+        const pageDataUrl = await PdfReader.renderFirstPageToDataUrl(file);
+        labDocDataUrl = await UI.dataUrlToThumbnail(pageDataUrl, { targetMaxBytes: 220 * 1024, startDim: 1080, minDim: 480 });
+      } else {
+        labDocDataUrl = await UI.fileToThumbnail(file, { targetMaxBytes: 220 * 1024, startDim: 1080, minDim: 480 });
+      }
+      document.getElementById("labDocPreview").innerHTML = `
+        <img src="${labDocDataUrl}" style="width:100%; border-radius:12px; margin-top:6px;" />
+        <button type="button" class="btn secondary small" id="ocrBtn" style="margin-top:8px;">🔍 Reconocer automáticamente</button>
+        <div id="ocrStatus" class="text-sm text-muted" style="margin-top:4px;"></div>
+      `;
+      wireOcrButton();
     };
+
+    function wireOcrButton() {
+      const btn = document.getElementById("ocrBtn");
+      const status = document.getElementById("ocrStatus");
+      if (!btn) return;
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          if (!(await Ocr.isAvailable())) {
+            if (!confirm("¿Descargar el paquete de reconocimiento de texto en español (~2,2MB)? Se hace una sola vez; necesitas conexión a internet solo ahora. No se envía ningún documento a ningún sitio: todo el reconocimiento ocurre en tu dispositivo.")) {
+              btn.disabled = false;
+              return;
+            }
+            await Ocr.downloadModel((frac) => { status.textContent = `Descargando paquete de idioma… ${Math.round(frac * 100)}%`; });
+          }
+          status.textContent = "Reconociendo texto, puede tardar unos segundos…";
+          const { candidates, dateGuess } = await Ocr.recognize(lastAttachedFile, { timeoutMs: 60000 });
+          applyOcrSuggestions(candidates, dateGuess);
+          status.textContent = candidates.length
+            ? `Se han propuesto ${candidates.length} valor(es) resaltado(s); revísalos antes de guardar.`
+            : "No se ha reconocido ningún valor con claridad; puedes rellenar los campos a mano.";
+        } catch (e) {
+          status.textContent = (e && e.message) || "No se pudo reconocer el texto.";
+        } finally {
+          btn.disabled = false;
+        }
+      };
+    }
+
+    function normalizeDateGuess(raw) {
+      const m = raw.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
+      if (!m) return null;
+      let [, d, mo, y] = m;
+      if (y.length === 2) y = `20${y}`;
+      d = d.padStart(2, "0");
+      mo = mo.padStart(2, "0");
+      if (+mo < 1 || +mo > 12 || +d < 1 || +d > 31) return null;
+      return `${y}-${mo}-${d}`;
+    }
+
+    function markSuggested(fieldId) {
+      const input = document.getElementById(fieldId);
+      if (!input) return;
+      input.style.outline = "2px solid var(--accent)";
+      input.title = "Sugerencia del OCR: revisa que sea correcta antes de guardar";
+    }
+
+    function applyOcrSuggestions(candidates, dateGuess) {
+      const FIELD_BY_KEY = { calprotectina: "fCalp", pcr: "fPcr", hierro: "fHierro", ferritina: "fFerritina", b12: "fB12", vitaminaD: "fVitD", hemoglobina: "fHb" };
+      if (dateGuess) {
+        const norm = normalizeDateGuess(dateGuess);
+        if (norm) {
+          document.getElementById("fFecha").value = norm;
+          markSuggested("fFecha");
+        }
+      }
+      for (const c of candidates) {
+        const fieldId = FIELD_BY_KEY[c.key];
+        const input = fieldId && document.getElementById(fieldId);
+        if (!input || input.value) continue; // no pisa un valor que la usuaria ya haya escrito a mano
+        input.value = c.value;
+        markSuggested(fieldId);
+      }
+    }
     document.getElementById("saveLabBtn").onclick = async (ev) => {
       ev.target.disabled = true;
       const extra = [0, 1, 2]

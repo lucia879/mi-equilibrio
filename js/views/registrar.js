@@ -160,7 +160,7 @@ const ViewRegistrar = (() => {
       box.innerHTML = `
         <p class="text-sm text-muted" style="margin:4px 0 2px;">¿Es esto? (sugerencia automática, revisa y corrige)</p>
         <div class="col" style="flex-direction:row; flex-wrap:wrap; gap:6px;">
-          ${top.map((t, i) => `<button type="button" class="btn ghost small ai-sugg" data-i="${i}">${t.label.split(",")[0]}</button>`).join("")}
+          ${top.map((t, i) => `<button type="button" class="btn ghost small ai-sugg" data-i="${i}"${t.labelOriginal ? ` title="Nombre original: ${t.labelOriginal}"` : ""}>${t.label.split(",")[0]}${t.labelOriginal ? ` <span class="text-muted" style="font-size:0.85em;">(${t.labelOriginal})</span>` : ""}</button>`).join("")}
         </div>`;
       box.querySelectorAll(".ai-sugg").forEach((btn) => {
         btn.onclick = () => {

@@ -1,0 +1,14 @@
+pdf.js (lectura de PDF, Mozilla)
+=================================
+
+Redistribuye, SIN MODIFICAR, los ficheros de distribución ya compilados de
+pdfjs-dist 6.5.438 (pdf.min.mjs, pdf.worker.min.mjs) — solo el núcleo de
+lectura/renderizado, sin el visor web completo ni herramientas de
+desarrollo del paquete original.
+
+Autor:   Mozilla
+Licencia: Apache License, Version 2.0
+
+Usado en js/pdf-reader.js únicamente para renderizar la primera página de
+un PDF de analítica a una imagen, antes de aplicarle el OCR local
+(js/ocr.js). El PDF nunca se envía a ningún servidor.

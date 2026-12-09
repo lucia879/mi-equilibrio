@@ -68,6 +68,18 @@ const ViewPantry = (() => {
     UI.openModal(`
       <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
       <h2>${existing ? "Editar" : "Añadir"} alimento</h2>
+      ${existing ? "" : `
+      <div class="field"><label>Reconocer con foto (opcional)</label>
+        <div class="row" style="gap:8px;">
+          <button type="button" class="btn secondary small" id="pantryTakePhotoBtn">📷 Tomar foto</button>
+          <button type="button" class="btn secondary small" id="pantryPickGalleryBtn">🖼️ Elegir de la galería</button>
+        </div>
+        <input type="file" id="fPantryFotoCamera" accept="image/*" capture="environment" style="display:none;" />
+        <input type="file" id="fPantryFotoGallery" accept="image/*" style="display:none;" />
+        <p class="text-sm text-muted" style="margin:4px 0 0;">Funciona mejor con platos ya cocinados (p. ej. un tupper) que con un producto suelto (p. ej. un plátano o un yogur): el modelo reconoce ~2.000 platos de comida, no productos de supermercado concretos. Siempre es solo una idea de partida: revisa y corrige el nombre.</p>
+      </div>
+      <div id="pantryAiBox"></div>
+      `}
       <div class="field"><label>Nombre</label><input type="text" id="fNombre" value="${UI.escapeHtml(i.nombre || "")}" /></div>
       <div class="grid-2">
         <div class="field"><label>Categoría</label><select id="fCategoria">${Object.entries(CATEGORIAS).map(([k, v]) => `<option value="${k}" ${i.categoria === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
@@ -78,6 +90,13 @@ const ViewPantry = (() => {
       <button class="btn" id="saveItemBtn">Guardar</button>
     `);
     document.getElementById("closeModalBtn").onclick = UI.closeModal;
+    if (!existing) {
+      document.getElementById("pantryTakePhotoBtn").onclick = () => document.getElementById("fPantryFotoCamera").click();
+      document.getElementById("pantryPickGalleryBtn").onclick = () => document.getElementById("fPantryFotoGallery").click();
+      const onFoto = (ev) => { const f = ev.target.files && ev.target.files[0]; if (f) renderPantryAiBox(f); };
+      document.getElementById("fPantryFotoCamera").onchange = onFoto;
+      document.getElementById("fPantryFotoGallery").onchange = onFoto;
+    }
     document.getElementById("saveItemBtn").onclick = () => {
       const nombre = document.getElementById("fNombre").value.trim();
       if (!nombre) return UI.showToast("Indica un nombre");
@@ -90,6 +109,60 @@ const ViewPantry = (() => {
       UI.closeModal();
       renderList();
     };
+  }
+
+  // ---------------- RECONOCIMIENTO DE PRODUCTO CON FOTO (reutiliza AiFood) ----------------
+  // La foto es solo una ayuda transitoria para sugerir un nombre: nunca se
+  // guarda (los productos de despensa no tienen foto en este modelo de
+  // datos), así que no ocupa espacio ni necesita cifrado propio.
+  async function renderPantryAiBox(file) {
+    const box = document.getElementById("pantryAiBox");
+    if (!box) return;
+    box.innerHTML = `<p class="text-sm text-muted">Cargando foto…</p>`;
+    const dataUrl = await UI.fileToThumbnail(file);
+    const activado = await AiFood.isModelDownloaded();
+    if (!activado) {
+      box.innerHTML = `
+        <p class="text-sm text-muted" style="margin:4px 0;">
+          <a href="#" id="activarAiLinkPantry">🔎 Activar reconocimiento de alimentos</a>
+          (opcional, reconoce ~2.000 platos, descarga única de ~31MB, luego funciona sin conexión)
+        </p>`;
+      document.getElementById("activarAiLinkPantry").onclick = async (e) => {
+        e.preventDefault();
+        if (!confirm("¿Descargar el modelo de reconocimiento de alimentos (~31MB, modelo de Google especializado en platos de comida)? Se hace una sola vez; necesitas conexión a internet solo ahora. El modelo no envía ninguna foto a ningún sitio: todo el reconocimiento ocurre en tu dispositivo.")) return;
+        box.innerHTML = `<p class="text-sm text-muted">Descargando modelo… 0%</p>`;
+        try {
+          await AiFood.downloadModel((frac) => {
+            box.innerHTML = `<p class="text-sm text-muted">Descargando modelo… ${Math.round(frac * 100)}%</p>`;
+          });
+          renderPantryAiBox(file);
+        } catch (err) {
+          box.innerHTML = `<p class="text-sm text-muted">No se pudo activar (${err.message}).</p>`;
+        }
+      };
+      return;
+    }
+    box.innerHTML = `<p class="text-sm text-muted">Analizando foto…</p>`;
+    const img = new Image();
+    img.onload = async () => {
+      const top = await AiFood.predict(img);
+      if (!top || !top.length) {
+        box.innerHTML = `<p class="text-sm text-muted">No se ha podido sugerir nada para esta foto; escribe el nombre a mano.</p>`;
+        return;
+      }
+      box.innerHTML = `
+        <p class="text-sm text-muted" style="margin:4px 0 2px;">¿Es esto? (idea aproximada, revisa y corrige)</p>
+        <div class="col" style="flex-direction:row; flex-wrap:wrap; gap:6px;">
+          ${top.map((t, idx) => `<button type="button" class="btn ghost small pantry-ai-sugg" data-i="${idx}">${UI.escapeHtml(t.label.split(",")[0])}</button>`).join("")}
+        </div>`;
+      box.querySelectorAll(".pantry-ai-sugg").forEach((btn) => {
+        btn.onclick = () => {
+          document.getElementById("fNombre").value = top[Number(btn.dataset.i)].label.split(",")[0];
+        };
+      });
+    };
+    img.onerror = () => { box.innerHTML = ""; };
+    img.src = dataUrl;
   }
 
   // ---------------- ESCÁNER DE CÓDIGO DE BARRAS (Open Food Facts) ----------------
