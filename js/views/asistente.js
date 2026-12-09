@@ -1,30 +1,48 @@
-// Asistente personal: basado en reglas y palabras clave sobre tus propios
-// datos (perfil, recetas, rutinas y diario). NO es un modelo de lenguaje ni
-// se conecta a ningún servicio externo: todo ocurre en tu dispositivo.
-// No sustituye el consejo de tu equipo médico ni garantiza mejoría.
+// Asistente personal: motor de reglas determinista sobre tus propios datos
+// (perfil, nevera/despensa, recetas, rutinas y diario). NO es un modelo de
+// lenguaje ni se conecta a ningún servicio externo: todo ocurre en tu
+// dispositivo. Mantiene el contexto de la conversación (síntomas, tipo de
+// comida, tiempo disponible, ingredientes, preferencias) para poder
+// responder a preguntas sucesivas como "no tengo pescado" o "dame otra
+// alternativa". No sustituye el consejo de tu equipo médico ni garantiza
+// mejoría, y reconoce explícitamente cuándo no tiene información suficiente
+// en vez de inventar una respuesta.
+//
+// Nota de diseño (2026-12, revisión integral): se investigó un LLM local
+// (WebLLM/transformers.js) para esto; se descartó por fragilidad real en
+// Safari/iOS (cuelgues y recargas documentados con modelos incluso
+// pequeños) — ver SPEC.md. Este motor de reglas con contexto conjunto es la
+// alternativa elegida.
 const ViewAsistente = (() => {
   let messages = [];
   let opened = false;
+  // Contexto de la conversación en curso: se combina (no se sustituye) con
+  // cada mensaje nuevo, para poder responder a preguntas sucesivas.
+  let context = { sintomas: null, comida: null, tiempoMax: null, metodo: null, caliente: null, soloTupper: null, excluir: [], incluir: [], mostrados: [], ultimaLista: [] };
 
   const SYMPTOM_SYNONYMS = {
     hinchazon: ["hinchada", "hinchado", "hinchazón", "hinchazon", "inflamada", "inflamado"],
-    gases: ["gases", "flatulencia"],
-    dolor: ["dolor", "duele", "me duele"],
-    diarrea: ["diarrea", "suelta"],
+    gases: ["gases", "flatulencia", "flatulencias"],
+    dolor: ["dolor", "duele", "me duele", "molestias"],
+    diarrea: ["diarrea", "suelta", "sueltas"],
     estrenimiento: ["estreñida", "estreñido", "estrenimiento", "estreñimiento"],
     cansancio: ["cansada", "cansado", "cansancio", "agotada", "agotado", "sin energia", "sin energía"],
+    nauseas: ["nausea", "náusea", "nauseas", "náuseas", "ganas de vomitar", "mareada", "mareado", "mareo"],
     brote: ["brote"],
     mantenimiento: ["bien", "normal"],
   };
   const MEAL_SYNONYMS = {
     desayuno: ["desayuno", "desayunar"],
-    media_manana: ["media mañana", "almuerzo"],
+    media_manana: ["media mañana", "media manana", "almuerzo"],
     comida: ["comida", "comer", "almorzar", "mediodía", "mediodia"],
     merienda: ["merienda", "merendar"],
-    cena_ligera: ["cena", "cenar"],
-    cena_caliente: ["cena", "cenar"],
+    cena: ["cena", "cenar"],
+    snack_dulce: ["snack", "picoteo", "algo dulce"],
   };
-  const STOPWORDS = new Set(["tengo", "estos", "ingredientes", "puedo", "preparar", "para", "con", "qué", "que", "hoy", "cocinar", "algo", "unos", "unas", "tengo", "casa", "minutos", "rapido", "rápido", "esta", "este"]);
+  const STOPWORDS = new Set(["tengo", "estos", "ingredientes", "puedo", "preparar", "para", "con", "que", "hoy", "cocinar", "algo", "unos", "unas", "casa", "minutos", "rapido", "rápido", "esta", "este", "quiero", "necesito", "dame", "algo"]);
+  // Palabras de parada para la extracción de ingredientes a excluir/incluir:
+  // evita que "no tengo tiempo" se interprete como "excluir tiempo".
+  const NOT_AN_INGREDIENT = new Set(["tiempo", "ganas", "hambre", "prisa", "ni idea", "nada"]);
 
   function normalize(s) {
     return s
@@ -36,7 +54,10 @@ const ViewAsistente = (() => {
   function open() {
     const overlay = UI.openModal(`
       <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
-      <h2>🤖 Asistente de Mi Equilibrio</h2>
+      <div class="row between" style="align-items:center;">
+        <h2 style="margin:0;">🤖 Asistente de Mi Equilibrio</h2>
+        <button class="icon-btn" id="prefsBtn" title="Mis preferencias de alimentación">⚙️</button>
+      </div>
       <p class="text-sm text-muted">Basado en reglas sobre tus propios datos (sin conexión a internet ni IA externa). No sustituye a tu equipo médico.</p>
       <div id="chatBox" class="col" style="max-height:48vh; overflow-y:auto; margin-bottom:10px;"></div>
       <div class="row">
@@ -44,7 +65,7 @@ const ViewAsistente = (() => {
         <button class="btn small" id="chatSendBtn">➤</button>
       </div>
       <div class="row wrap" style="margin-top:8px;">
-        ${["Estoy hinchada, ¿qué ceno?", "Estoy en brote, ¿qué ejercicio hago?", "¿Qué tupper llevo mañana?", "¿Qué preparo para toda la semana?", "Tengo estreñimiento, ¿qué puedo comer?", "¿Cuánta agua debería beber hoy?"].map((s) => `<span class="pill small tag quick-q">${s}</span>`).join("")}
+        ${["¿Qué ceno en 10 min con hinchazón?", "No tengo pescado", "Dame otra alternativa", "¿Qué tupper llevo mañana?", "¿Qué preparo con lo que tengo en la nevera?", "Tengo estreñimiento, ¿qué puedo comer?"].map((s) => `<span class="pill small tag quick-q">${s}</span>`).join("")}
       </div>
       <div class="row between" style="margin-top:10px;">
         <button class="btn ghost small" id="saveLastBtn">⭐ Guardar última respuesta</button>
@@ -53,16 +74,38 @@ const ViewAsistente = (() => {
     `);
     document.getElementById("closeModalBtn").onclick = UI.closeModal;
     document.getElementById("chatSendBtn").onclick = send;
+    document.getElementById("prefsBtn").onclick = openPreferences;
     document.getElementById("chatInput").addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
     overlay.querySelectorAll(".quick-q").forEach((q) => (q.onclick = () => { document.getElementById("chatInput").value = q.textContent; send(); }));
     document.getElementById("saveLastBtn").onclick = saveLast;
     document.getElementById("viewFavBtn").onclick = openFavorites;
 
     if (!opened) {
-      messages.push({ from: "bot", text: "¡Hola! Puedo ayudarte con ideas de comidas, tuppers, ejercicio o tu diario. ¿Qué necesitas?" });
+      messages.push({ from: "bot", text: "¡Hola! Cuéntame cómo te encuentras, qué tipo de comida necesitas y cuánto tiempo tienes, y te propongo opciones. Puedes seguir preguntando después (\"no tengo pescado\", \"dame otra\", \"prefiero algo caliente\")." });
       opened = true;
     }
     renderMessages();
+  }
+
+  function openPreferences() {
+    const profile = Store.getProfile();
+    const excluir = (profile.preferencias && profile.preferencias.excluirSiempre) || [];
+    UI.openModal(`
+      <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
+      <h2>⚙️ Mis preferencias de alimentación</h2>
+      <p class="text-sm text-muted">El asistente y los generadores de recetas evitarán siempre estos ingredientes. Esto es una preferencia tuya, no una restricción médica universal: tú decides qué evitar según tu propia tolerancia.</p>
+      <div class="field"><label>Evitar siempre (separado por comas)</label>
+        <textarea id="fExcluir" placeholder="Ej. huevo, azúcar añadido, harina de trigo, plátano">${UI.escapeHtml(excluir.join(", "))}</textarea>
+      </div>
+      <button class="btn" id="savePrefsBtn" style="margin-top:8px;">Guardar</button>
+    `);
+    document.getElementById("closeModalBtn").onclick = UI.closeModal;
+    document.getElementById("savePrefsBtn").onclick = () => {
+      const list = document.getElementById("fExcluir").value.split(",").map((s) => normalize(s.trim())).filter(Boolean);
+      Store.saveProfile({ preferencias: { ...profile.preferencias, excluirSiempre: list } });
+      UI.closeModal();
+      UI.showToast("Preferencias guardadas");
+    };
   }
 
   function renderMessages() {
@@ -70,10 +113,47 @@ const ViewAsistente = (() => {
     if (!box) return;
     box.innerHTML = messages
       .map(
-        (m) => `<div style="align-self:${m.from === "bot" ? "flex-start" : "flex-end"}; max-width:85%; background:${m.from === "bot" ? "var(--surface-2)" : "var(--accent)"}; color:${m.from === "bot" ? "var(--text)" : "#fff"}; padding:10px 13px; border-radius:14px; font-size:13.5px;">${m.html || UI.escapeHtml(m.text)}</div>`
+        (m) => `<div style="align-self:${m.from === "bot" ? "flex-start" : "flex-end"}; max-width:85%; background:${m.from === "bot" ? "var(--surface-2)" : "var(--accent)"}; color:${m.from === "bot" ? "var(--text)" : "#fff"}; padding:10px 13px; border-radius:14px; font-size:13.5px; word-wrap:break-word;">${m.html || UI.escapeHtml(m.text)}</div>`
       )
       .join("");
     box.scrollTop = box.scrollHeight;
+    wireRecipeActions(box);
+  }
+
+  function wireRecipeActions(box) {
+    box.querySelectorAll("[data-fav]").forEach((btn) => {
+      btn.onclick = () => { Store.toggleFavorite("recetas", btn.dataset.fav); UI.showToast("Guardada en tus recetas favoritas"); };
+    });
+    box.querySelectorAll("[data-menu]").forEach((btn) => {
+      btn.onclick = () => { addRecipeToTodayMenu(btn.dataset.menu); };
+    });
+    box.querySelectorAll("[data-shop]").forEach((btn) => {
+      btn.onclick = () => { addRecipeToShoppingList(btn.dataset.shop); };
+    });
+    box.querySelectorAll("[data-open]").forEach((btn) => {
+      btn.onclick = () => { UI.closeModal(); ViewAlimentacion.openRecipe(btn.dataset.open); };
+    });
+  }
+
+  const DIAS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+  function addRecipeToTodayMenu(recId) {
+    const r = RECIPES.find((x) => x.id === recId);
+    if (!r) return;
+    const dia = DIAS[new Date().getDay()];
+    const slot = r.cat.includes("desayuno") ? "desayuno" : r.cat.includes("comida") ? "comida" : r.cat.includes("merienda") ? "merienda" : "cena_ligera";
+    const plan = Store.getWeeklyPlan();
+    plan[`${dia}_${slot}`] = recId;
+    Store.saveWeeklyPlan(plan);
+    UI.showToast(`Añadida al menú de hoy (${slot.replace("_", " ")})`);
+  }
+  function addRecipeToShoppingList(recId) {
+    const r = RECIPES.find((x) => x.id === recId);
+    if (!r) return;
+    const current = Store.getShoppingList() || {};
+    const next = { ...current };
+    r.ing.forEach((i) => { next[i] = (next[i] || 0) + 1; });
+    Store.saveShoppingList(next);
+    UI.showToast("Ingredientes añadidos a la lista de la compra");
   }
 
   function send() {
@@ -87,48 +167,242 @@ const ViewAsistente = (() => {
     renderMessages();
   }
 
-  function detectSymptom(norm) {
-    for (const [key, words] of Object.entries(SYMPTOM_SYNONYMS)) {
-      if (words.some((w) => norm.includes(normalize(w)))) return key;
-    }
-    return null;
-  }
-  function detectMeal(norm) {
+  // --- Extracción conjunta de restricciones: analiza el mensaje completo
+  // de una vez (no en ramas excluyentes) y combina lo detectado con el
+  // contexto ya acumulado en la conversación. ---
+  function extractConstraints(norm) {
+    const patch = {};
+
+    const sintomas = Object.entries(SYMPTOM_SYNONYMS).filter(([, words]) => words.some((w) => norm.includes(normalize(w)))).map(([k]) => k);
+    if (sintomas.length) patch.sintomas = sintomas;
+
     for (const [key, words] of Object.entries(MEAL_SYNONYMS)) {
-      if (words.some((w) => norm.includes(normalize(w)))) return key;
+      if (words.some((w) => norm.includes(normalize(w)))) { patch.comida = key; break; }
     }
-    return null;
+    if (patch.comida === "cena") {
+      if (/calient|caliente/.test(norm)) patch.caliente = true;
+      else if (/\bfri[ao]\b|fresquit/.test(norm)) patch.caliente = false;
+    }
+    if (/tupper|fiambrera|para llevar/.test(norm)) { patch.soloTupper = true; delete patch.comida; }
+
+    const timeMatch = norm.match(/(\d+)\s*min/);
+    if (timeMatch) patch.tiempoMax = Number(timeMatch[1]);
+    else if (/\brapid|\bexpress|en un momento|enseguida/.test(norm)) patch.tiempoMax = context.tiempoMax || 15;
+
+    if (/microondas/.test(norm)) patch.metodo = "microondas";
+    else if (/freidora|air ?fryer/.test(norm)) patch.metodo = "freidora";
+    else if (/sin cocinar|en crudo|no cocinar/.test(norm)) patch.metodo = "sin_cocinar";
+
+    if (/\bcaliente\b/.test(norm) && !patch.caliente) patch.caliente = true;
+    if (/\bfri[ao]\b/.test(norm) && patch.caliente === undefined) patch.caliente = false;
+
+    if (/\botra\b|otra alternativa|otra opcion|otra opción|algo distinto|algo diferente|siguiente/.test(norm)) patch._otra = true;
+
+    // Exclusiones puntuales: "no tengo X", "sin X", "no quiero X", "odio X", "no me gusta X", "quita X"
+    const exclRe = /(?:no tengo|sin|no quiero|odio|no me gusta|quita(?:r)?|evita(?:r)?|no puedo comer) ([a-zñ]{3,25})/g;
+    let m;
+    const excl = [];
+    while ((m = exclRe.exec(norm))) { if (!NOT_AN_INGREDIENT.has(m[1])) excl.push(m[1]); }
+    if (excl.length) patch._excluirAdd = excl;
+
+    // Ingredientes que menciona tener ("tengo bacalao y calabacín")
+    const haveMatch = norm.match(/tengo ([a-zñ ]{3,60})/);
+    if (haveMatch) {
+      const words = haveMatch[1].split(/[,]| y /).map((w) => w.trim()).filter((w) => w.length >= 3 && !STOPWORDS.has(w) && !NOT_AN_INGREDIENT.has(w));
+      if (words.length) patch._incluirAdd = words;
+    }
+    if (/con lo que (tengo|hay)|lo que haya en la nevera|lo que tengo en casa/.test(norm)) patch._usarDespensa = true;
+
+    return patch;
   }
 
-  function miniCardsHtml(items, type) {
+  function mergeContext(patch) {
+    if (patch._otra) {
+      context.mostrados = context.mostrados.concat(context.ultimaLista || []);
+    } else {
+      context.mostrados = [];
+    }
+    if (patch.sintomas) context.sintomas = patch.sintomas;
+    if (patch.comida) { context.comida = patch.comida; context.soloTupper = false; }
+    if (patch.soloTupper) { context.soloTupper = true; context.comida = null; }
+    if (patch.tiempoMax != null) context.tiempoMax = patch.tiempoMax;
+    if (patch.metodo) context.metodo = patch.metodo;
+    if (patch.caliente != null) context.caliente = patch.caliente;
+    if (patch._excluirAdd) context.excluir = Array.from(new Set(context.excluir.concat(patch._excluirAdd)));
+    if (patch._incluirAdd) context.incluir = Array.from(new Set(context.incluir.concat(patch._incluirAdd)));
+    if (patch._usarDespensa) context.usarDespensa = true;
+    return patch;
+  }
+
+  function baselineExclusions() {
+    const profile = Store.getProfile();
+    const prefs = (profile.preferencias && profile.preferencias.excluirSiempre) || [];
+    const alergias = (profile.alergiasConfirmadas || []).map(normalize);
+    const intolerancias = (profile.intoleranciasConfirmadas || []).map(normalize);
+    return Array.from(new Set([...prefs, ...alergias, ...intolerancias, ...context.excluir]));
+  }
+
+  function miniCardsHtml(items, { withActions = true, withReason = true } = {}) {
     return items
-      .map((it) => {
-        const name = type === "recipe" ? it.n : it.n;
-        const meta = type === "recipe" ? `⏱ ${it.t} min · ${it.kcal} kcal` : `⏱ ${it.duracion} min`;
-        const action = type === "recipe" ? `ViewAlimentacion.openRecipe('${it.id}')` : `ViewEjercicio.openRoutine('${it.id}')`;
-        return `<div class="recipe-card" style="cursor:pointer; margin-top:6px;" onclick="UI.closeModal(); ${action}">
-          <div class="recipe-thumb">${it.icon}</div>
-          <div class="recipe-info"><h4 style="font-size:13.5px;">${UI.escapeHtml(name)}</h4><div class="recipe-meta">${meta}</div></div>
+      .map(({ r, reason }) => {
+        const meta = `⏱ ${r.t} min · ${r.kcal} kcal`;
+        return `<div style="margin-top:8px;">
+          <div class="recipe-card" style="cursor:pointer;" data-open="${r.id}">
+            <div class="recipe-thumb">${r.icon}</div>
+            <div class="recipe-info"><h4 style="font-size:13.5px;">${UI.escapeHtml(r.n)}</h4><div class="recipe-meta">${meta}</div></div>
+          </div>
+          ${withReason && reason ? `<div class="text-sm text-muted" style="margin:3px 0 0 4px;">${UI.escapeHtml(reason)}</div>` : ""}
+          ${withActions ? `<div class="row" style="gap:6px; margin:4px 0 0 4px;">
+            <button class="btn ghost small" data-fav="${r.id}">⭐ Guardar</button>
+            <button class="btn ghost small" data-menu="${r.id}">+ Al menú de hoy</button>
+            <button class="btn ghost small" data-shop="${r.id}">🛒 A la compra</button>
+          </div>` : ""}
         </div>`;
       })
       .join("");
   }
 
+  // Heurística simple caliente/frío: no hay un campo explícito en los
+  // datos, así que se infiere de los pasos de preparación.
+  function pareceCaliente(r) {
+    const txt = normalize(r.pasos.join(" "));
+    if (/cuece|cuez|hornea|horno|sartén|sarten|plancha|saltea|hervir|hervido|microondas|vapor|caliente|sopa|crema/.test(txt)) return true;
+    if (/bate|batido|nevera|frío|frio|sin cocinar|ensalada/.test(txt)) return false;
+    return null; // no se puede determinar con certeza
+  }
+
+  function buildCandidates() {
+    const baseline = baselineExclusions();
+    let pool = RECIPES.slice();
+
+    if (context.soloTupper) pool = pool.filter((r) => r.tupper);
+    if (context.comida) pool = pool.filter((r) => r.cat.includes(context.comida) || (context.comida === "cena" && (r.cat.includes("cena_ligera") || r.cat.includes("cena_caliente"))));
+
+    if (context.sintomas && context.sintomas.length) {
+      const matched = pool.filter((r) => context.sintomas.some((s) => r.estados.includes(s)));
+      if (matched.length) pool = matched;
+      // si ningún síntoma tiene recetas propias, se mantiene el pool general (mantenimiento ya incluido en la mayoría)
+    }
+
+    if (context.metodo === "microondas") pool = pool.filter((r) => normalize(r.pasos.join(" ")).includes("microondas"));
+    else if (context.metodo === "freidora") pool = pool.filter((r) => /freidora/.test(normalize(r.pasos.join(" "))));
+    else if (context.metodo === "sin_cocinar") pool = pool.filter((r) => r.t <= 10 && !/horno|cuece|cocina|hervir|sartén|sarten/.test(normalize(r.pasos.join(" "))));
+
+    if (context.caliente === true) pool = pool.filter((r) => pareceCaliente(r) !== false);
+    if (context.caliente === false) pool = pool.filter((r) => pareceCaliente(r) !== true);
+
+    // Exclusiones (preferencias permanentes + lo dicho en la conversación)
+    if (baseline.length) {
+      pool = pool.filter((r) => {
+        const ingText = normalize(r.ing.join(" ") + " " + r.n);
+        return !baseline.some((ex) => ingText.includes(ex));
+      });
+    }
+
+    // Ingredientes mencionados como disponibles (incluir) o despensa real
+    let pantryNote = "";
+    if (context.usarDespensa || context.incluir.length) {
+      const pantryNames = Store.getPantry().map((p) => normalize(p.nombre));
+      const wanted = Array.from(new Set([...context.incluir, ...(context.usarDespensa ? pantryNames : [])]));
+      if (wanted.length) {
+        const scored = pool.map((r) => {
+          const ingText = normalize(r.ing.join(" | "));
+          const matched = wanted.filter((n) => ingText.includes(n));
+          return { r, matched: matched.length };
+        }).filter((x) => x.matched > 0);
+        if (scored.length) {
+          pool = scored.sort((a, b) => b.matched - a.matched).map((x) => x.r);
+          pantryNote = context.usarDespensa ? " usando ingredientes de tu nevera/despensa" : "";
+        }
+      }
+    }
+
+    // Tiempo: filtro estricto; nunca se presenta algo fuera de tiempo como si
+    // encajara. Si nada encaja ni ampliando 10 min, se devuelve vacío (con las
+    // más rápidas disponibles aparte) en lugar de ignorar el límite en silencio.
+    let tiempoRelajado = false;
+    let fueraDeTiempo = null;
+    if (context.tiempoMax != null) {
+      const estricto = pool.filter((r) => r.t <= context.tiempoMax);
+      if (estricto.length) pool = estricto;
+      else {
+        const relajado = pool.filter((r) => r.t <= context.tiempoMax + 10);
+        if (relajado.length) { pool = relajado; tiempoRelajado = true; }
+        else { fueraDeTiempo = pool.slice().sort((a, b) => a.t - b.t).slice(0, 3); pool = []; }
+      }
+    }
+
+    // No repetir lo ya mostrado (solo en "dame otra")
+    if (context.mostrados.length) pool = pool.filter((r) => !context.mostrados.includes(r.id));
+
+    pool.sort((a, b) => a.t - b.t);
+
+    return { pool, pantryNote, tiempoRelajado, fueraDeTiempo };
+  }
+
+  function explainPick(r) {
+    const motivos = [];
+    if (context.sintomas && context.sintomas.length && r.estados.some((e) => context.sintomas.includes(e))) {
+      motivos.push(`es una opción razonable con ${context.sintomas.join("/")}`);
+    }
+    if (context.tiempoMax != null) motivos.push(`se prepara en ${r.t} min`);
+    if (context.metodo) motivos.push(`se hace en ${context.metodo.replace("_", " ")}`);
+    if (!motivos.length) motivos.push("encaja con lo que has pedido");
+    return "Te la propongo porque " + motivos.join(" y ") + ".";
+  }
+
+  function respondRecipeQuery() {
+    const { pool, pantryNote, tiempoRelajado, fueraDeTiempo } = buildCandidates();
+    if (!pool.length) {
+      // Reconoce que no tiene información/opciones suficientes en vez de inventar.
+      const partes = [];
+      if (context.comida) partes.push(context.comida);
+      if (context.tiempoMax != null) partes.push(`${context.tiempoMax} min`);
+      if (context.sintomas) partes.push(context.sintomas.join("/"));
+      if (fueraDeTiempo && fueraDeTiempo.length) {
+        const masRapida = fueraDeTiempo[0];
+        const intro = `No tengo ninguna opción que cumpla todo lo que pides en ${context.tiempoMax} min. La más rápida que encaja con el resto (${partes.filter((p) => p !== `${context.tiempoMax} min`).join(", ") || "tus filtros"}) tarda ${masRapida.t} min, más de lo que me pediste:`;
+        const cards = fueraDeTiempo.map((r) => ({ r, reason: `tarda ${r.t} min, por encima de los ${context.tiempoMax} min que pediste` }));
+        return { reply: intro, html: `<div>${UI.escapeHtml(intro)}</div>${miniCardsHtml(cards)}` };
+      }
+      return {
+        reply: `No encuentro ninguna receta que encaje con todo lo que pides ahora mismo (${partes.join(", ") || "esos filtros"}). Prueba a relajar algún requisito (más tiempo, otro tipo de comida) o dime si quieres que ignore alguno.`,
+      };
+    }
+    const picks = pool.slice(0, 3);
+    context.ultimaLista = picks.map((r) => r.id);
+    const cards = picks.map((r) => ({ r, reason: explainPick(r) }));
+    let intro = "Te propongo estas opciones" + pantryNote + ":";
+    if (tiempoRelajado) intro = `No tengo nada en ${context.tiempoMax} min exactos, así que amplío un poco el tiempo:`;
+    return {
+      reply: intro,
+      html: `<div>${UI.escapeHtml(intro)}</div>${miniCardsHtml(cards)}`,
+    };
+  }
+
+  function miniCardsHtmlExercise(items) {
+    return items
+      .map((it) => `<div class="recipe-card" style="cursor:pointer; margin-top:6px;" onclick="UI.closeModal(); ViewEjercicio.openRoutine('${it.id}')">
+          <div class="recipe-thumb">${it.icon}</div>
+          <div class="recipe-info"><h4 style="font-size:13.5px;">${UI.escapeHtml(it.n)}</h4><div class="recipe-meta">⏱ ${it.duracion} min</div></div>
+        </div>`)
+      .join("");
+  }
+
   function respond(rawText) {
     const norm = normalize(rawText);
+    const patch = extractConstraints(norm);
+    mergeContext(patch);
 
     // 1) Patrones del diario
     if (norm.includes("patron") || (norm.includes("diario") && norm.includes("aparec"))) {
       return respondPatterns();
     }
 
-    // 2) Menú para toda la semana / tupper de oficina
-    if (norm.includes("semana") || norm.includes("tupper") || norm.includes("oficina")) {
-      const pool = RECIPES.filter((r) => r.tupper);
-      const picks = [pool[0], pool[Math.floor(pool.length / 3)], pool[Math.floor((pool.length * 2) / 3)]];
+    // 2) Menú para toda la semana (no es una pregunta de receta puntual)
+    if ((norm.includes("semana") || norm.includes("oficina")) && !context.soloTupper) {
       return {
-        reply: "Aquí tienes algunas opciones de tupper. Puedes ver y ajustar el menú completo en Alimentación → Tuppers y menú.",
-        html: `<div>Aquí tienes algunas opciones de tupper:</div>${miniCardsHtml(picks, "recipe")}`,
+        reply: "Para organizar el menú de toda la semana es mejor que uses el Planificador semanal (Alimentación → Planificador), donde puedes arrastrar recetas a cada día. Aquí te puedo ayudar con una comida o un tupper concreto.",
       };
     }
 
@@ -136,9 +410,21 @@ const ViewAsistente = (() => {
     if (norm.includes("brote") && (norm.includes("ejercicio") || norm.includes("mover") || norm.includes("actividad"))) {
       const picks = EXERCISES.filter((e) => e.nivel === "brote");
       return {
-        reply: "En brote, prioriza el descanso y, si tu equipo médico lo permite, solo movimiento muy suave:",
-        html: `<div>En brote, prioriza el descanso y, si tus síntomas y tu equipo médico lo permiten, solo movimiento muy suave:</div>${miniCardsHtml(picks, "exercise")}`,
+        reply: "En brote, prioriza el descanso y, si tus síntomas y tu equipo médico lo permiten, solo movimiento muy suave:",
+        html: `<div>En brote, prioriza el descanso y, si tus síntomas y tu equipo médico lo permiten, solo movimiento muy suave:</div>${miniCardsHtmlExercise(picks)}`,
       };
+    }
+    if (norm.includes("ejercicio") || norm.includes("rutina") || norm.includes("entrenar")) {
+      const current = Store.getCurrentState();
+      const nivel = current && current.sintomas && current.sintomas.some((s) => ["dolor", "diarrea", "brote"].includes(s)) ? "brote"
+        : current && current.sintomas && current.sintomas.length ? "leve" : "bien";
+      const picks = EXERCISES.filter((e) => e.nivel === nivel).slice(0, 3);
+      if (picks.length) {
+        return {
+          reply: `Según cómo te encuentras hoy, te propongo:`,
+          html: `<div>Según cómo te encuentras hoy, te propongo:</div>${miniCardsHtmlExercise(picks)}`,
+        };
+      }
     }
 
     // 4) Horas de sueño
@@ -151,16 +437,25 @@ const ViewAsistente = (() => {
       return { reply: `${consejo} ${WELLNESS_CATEGORIES.sueno.consejo}` };
     }
 
-    // 4b) Hidratación (antes del matching genérico de ingredientes, que "agua" dispararía igualmente)
+    // 4b) Hidratación
     if (norm.includes("agua") || norm.includes("hidrat")) {
       const profile = Store.getProfile();
       const today = Store.getHydration();
       return { reply: `Tu objetivo son ${profile.objetivoHidratacionMl} ml al día; hoy llevas ${today} ml registrados. Repartir el agua en varias tomas pequeñas suele sentar mejor que beber mucho de golpe.` };
     }
 
-    // 5) Ingrediente + tiempo (p. ej. "bacalao" + "10 minutos")
-    const timeMatch = norm.match(/(\d+)\s*min/);
+    // 5) ¿Esto parece una petición de comida/receta? (síntoma, comida, tiempo,
+    // método, "otra", ingredientes, o tokens que coinciden con recetas)
     const tokens = norm.split(/[^a-zñ]+/).filter((t) => t.length >= 4 && !STOPWORDS.has(t));
+    const pareceReceta = patch.sintomas || patch.comida || patch.tiempoMax != null || patch.metodo != null
+      || patch._otra || patch._incluirAdd || patch._usarDespensa || patch._excluirAdd || context.sintomas || context.comida || context.tiempoMax != null;
+
+    if (pareceReceta) {
+      return respondRecipeQuery();
+    }
+
+    // 5b) Si no hay señales de contexto pero sí tokens que machean ingredientes
+    // concretos de alguna receta (p. ej. "bacalao al horno")
     if (tokens.length) {
       const scored = RECIPES.map((r) => {
         const ingText = normalize(r.ing.join(" ") + " " + r.n);
@@ -168,35 +463,19 @@ const ViewAsistente = (() => {
         return { r, score };
       }).filter((x) => x.score > 0);
       scored.sort((a, b) => b.score - a.score);
-      let candidates = scored.map((x) => x.r);
-      if (timeMatch) candidates = candidates.filter((r) => r.t <= Number(timeMatch[1]) + 5);
-      if (candidates.length) {
+      if (scored.length) {
+        const picks = scored.slice(0, 3).map(({ r }) => ({ r, reason: "coincide con lo que mencionas" }));
+        context.ultimaLista = picks.map((p) => p.r.id);
         return {
           reply: "Con eso que mencionas, estas recetas podrían encajar:",
-          html: `<div>Con eso que mencionas, estas recetas podrían encajar:</div>${miniCardsHtml(candidates.slice(0, 3), "recipe")}`,
+          html: `<div>Con eso que mencionas, estas recetas podrían encajar:</div>${miniCardsHtml(picks)}`,
         };
       }
     }
 
-    // 6) Síntoma + comida
-    const symptom = detectSymptom(norm);
-    const meal = detectMeal(norm);
-    if (symptom || meal) {
-      const foodKey = symptom && SYMPTOM_FOOD_GUIDE[symptom] ? symptom : "mantenimiento";
-      let pool = RECIPES.filter((r) => r.estados.includes(foodKey));
-      if (meal) pool = pool.filter((r) => r.cat.includes(meal));
-      if (!pool.length) pool = RECIPES.filter((r) => r.estados.includes(foodKey));
-      const picks = pool.slice(0, 3);
-      const guideNote = symptom && SYMPTOM_FOOD_GUIDE[symptom] ? ` Cocciones recomendadas: ${SYMPTOM_FOOD_GUIDE[symptom].coccion.join(", ")}.` : "";
-      return {
-        reply: `Te propongo estas opciones.${guideNote}`,
-        html: `<div>Te propongo estas opciones.${guideNote ? " " + UI.escapeHtml(guideNote) : ""}</div>${miniCardsHtml(picks, "recipe")}`,
-      };
-    }
-
-    // 7) Fallback
+    // 6) Fallback honesto: no tengo información suficiente para proponer algo
     return {
-      reply: "Puedo ayudarte con ideas de comidas según cómo te encuentres, tuppers para la semana, rutinas de ejercicio o patrones de tu diario. ¿Puedes contarme un poco más (por ejemplo, cómo te sientes o qué ingredientes tienes)?",
+      reply: "No tengo información suficiente para proponerte algo concreto todavía. Cuéntame, por ejemplo: cómo te encuentras, qué comida es (desayuno/comida/cena/snack/tupper) y cuánto tiempo tienes, y te doy opciones.",
     };
   }
 
@@ -221,7 +500,7 @@ const ViewAsistente = (() => {
       return { reply: "Todavía no veo suficientes datos en tu diario para sugerir patrones. Sigue registrando comidas y síntomas y vuelve a preguntarme." };
     }
     const txt = candidates.map(([k, v]) => `${k} (${v.bad}/${v.total} veces con molestias)`).join(", ");
-    return { reply: `Esto NO es una intolerancia confirmada, solo una coincidencia a vigilar: ${txt}. Coméntalo con tu especialista si se repite.` };
+    return { reply: `Esto NO es una intolerancia confirmada, solo una coincidencia a vigilar (correlación, no causa): ${txt}. Coméntalo con tu especialista si se repite.` };
   }
 
   function saveLast() {
