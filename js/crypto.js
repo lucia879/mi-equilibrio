@@ -26,7 +26,12 @@ const CryptoEngine = (() => {
     return bytes.buffer;
   }
 
-  async function pbkdf2DeriveKey(password, saltBytes, iterations = 210000) {
+  // 600.000 iteraciones: mínimo recomendado por OWASP (2023) para
+  // PBKDF2-HMAC-SHA256. Los registros YA cifrados (claves, copias de
+  // seguridad) guardan su propio número de iteraciones usado en su día y
+  // siguen descifrándose con ese valor, nunca con esta constante — subir
+  // este número nunca invalida nada ya cifrado.
+  async function pbkdf2DeriveKey(password, saltBytes, iterations = 600000) {
     const enc = new TextEncoder();
     const baseKey = await subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]);
     return subtle.deriveKey(
@@ -76,6 +81,43 @@ const CryptoEngine = (() => {
     return subtle.decrypt({ name: "AES-GCM", iv }, key, b64ToBuf(dataB64));
   }
 
+  // --- Variante BINARIA de encryptBytes/decryptBytes, solo para blobs
+  // grandes (fotos, documentos de analíticas, modelos de IA/OCR). Devuelve
+  // iv y datos cifrados como bytes nativos (Uint8Array), no como texto
+  // base64: IndexedDB admite bytes binarios de forma nativa, lo que evita
+  // ~33% de inflado de tamaño frente a guardar una cadena base64. Los
+  // registros normales (perfil, comidas, diario, ajustes...) SIGUEN usando
+  // encryptBytes/encryptJSON de arriba, sin ningún cambio: son pequeños y
+  // cambiar su formato no compensaría el riesgo de tocar el camino de
+  // lectura/escritura de absolutamente todos los datos de la app.
+  // decryptBytesBinary() admite ADEMÁS el formato antiguo en base64 (de
+  // antes de este cambio), así que cualquier foto/documento/modelo ya
+  // guardado sigue leyéndose exactamente igual que siempre.
+  async function encryptBytesBinary(key, plainBuf) {
+    const iv = randomBytes(12);
+    const ciphertext = await subtle.encrypt({ name: "AES-GCM", iv }, key, plainBuf);
+    return { iv, data: new Uint8Array(ciphertext) };
+  }
+
+  function toArrayBuffer(ivOrData) {
+    if (typeof ivOrData === "string") return b64ToBuf(ivOrData); // formato antiguo
+    if (ivOrData instanceof Uint8Array) return ivOrData.buffer.slice(ivOrData.byteOffset, ivOrData.byteOffset + ivOrData.byteLength);
+    return ivOrData; // ya es un ArrayBuffer
+  }
+
+  async function decryptBytesBinary(key, ivRaw, dataRaw) {
+    const iv = new Uint8Array(toArrayBuffer(ivRaw));
+    return subtle.decrypt({ name: "AES-GCM", iv }, key, toArrayBuffer(dataRaw));
+  }
+
+  // Tamaño real en bytes, sea el dato un string base64 (formato antiguo) o
+  // bytes binarios (formato nuevo) — para medir el almacenamiento usado.
+  function binaryByteLength(ivOrData) {
+    if (!ivOrData) return 0;
+    if (typeof ivOrData === "string") return Math.floor((ivOrData.length * 3) / 4);
+    return ivOrData.byteLength || 0;
+  }
+
   async function encryptJSON(key, obj) {
     const enc = new TextEncoder();
     return encryptBytes(key, enc.encode(JSON.stringify(obj)));
@@ -117,6 +159,9 @@ const CryptoEngine = (() => {
     importOperationalKey,
     encryptBytes,
     decryptBytes,
+    encryptBytesBinary,
+    decryptBytesBinary,
+    binaryByteLength,
     encryptJSON,
     decryptJSON,
     dataUrlToBytes,

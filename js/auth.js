@@ -11,6 +11,10 @@
 // que deje de estar disponible; no hay forma, desde JavaScript, de
 // garantizar al 100% el borrado físico de esos bytes de la RAM.
 const Auth = (() => {
+  // Mínimo recomendado por OWASP (2023) para PBKDF2-HMAC-SHA256. Solo
+  // afecta a NUEVAS contraseñas o migraciones; un registro ya guardado con
+  // menos iteraciones sigue descifrándose con su propio valor guardado.
+  const ITERATIONS_MIN = 600000;
   const RP_ID = location.hostname;
   const HKDF_INFO = "mi-equilibrio-kek-v1";
   // Sal fija para la extensión PRF (no es secreta: viaja en cada petición
@@ -61,7 +65,8 @@ const Auth = (() => {
     const rec = await getKeyRecord("password");
     if (!rec) throw new Error("No hay contraseña de respaldo configurada todavía.");
     const salt = new Uint8Array(CryptoEngine.b64ToBuf(rec.salt));
-    const kek = await CryptoEngine.pbkdf2DeriveKey(password, salt, rec.iterations || 210000);
+    const recIterations = rec.iterations || 210000;
+    const kek = await CryptoEngine.pbkdf2DeriveKey(password, salt, recIterations);
     let rawDek;
     try {
       rawDek = await CryptoEngine.decryptBytes(kek, rec.iv, rec.data);
@@ -70,6 +75,16 @@ const Auth = (() => {
     }
     dekKey = await CryptoEngine.importOperationalKey(rawDek, true);
     scheduleAutoLock();
+    // Migración silenciosa: si la contraseña ya se ha comprobado correcta
+    // y el registro guardado usa menos iteraciones que el mínimo actual,
+    // se re-envuelve la misma clave de datos con el nuevo número de
+    // iteraciones. No hay riesgo de pérdida: la clave ya está descifrada
+    // en memoria (prueba de que la contraseña es correcta) antes de
+    // volver a cifrarla; si algo falla aquí, el desbloqueo ya ha
+    // funcionado igualmente y se reintentará en el próximo desbloqueo.
+    if (recIterations < ITERATIONS_MIN) {
+      try { await wrapAndStore("password", password); } catch (e) { /* se reintenta la próxima vez */ }
+    }
     return true;
   }
 
@@ -85,7 +100,7 @@ const Auth = (() => {
   async function wrapAndStore(id, password) {
     const raw = await CryptoEngine.exportRawKey(dekKey);
     const salt = CryptoEngine.randomBytes(16);
-    const iterations = 210000;
+    const iterations = ITERATIONS_MIN;
     const kek = await CryptoEngine.pbkdf2DeriveKey(password, salt, iterations);
     const wrapped = await CryptoEngine.encryptBytes(kek, raw);
     await Db.put("keys", { id, salt: CryptoEngine.bufToB64(salt), iterations, iv: wrapped.iv, data: wrapped.data });
@@ -183,10 +198,10 @@ const Auth = (() => {
     return CryptoEngine.decryptJSON(requireUnlocked(), ivB64, dataB64);
   }
   async function encryptBytesRaw(buf) {
-    return CryptoEngine.encryptBytes(requireUnlocked(), buf);
+    return CryptoEngine.encryptBytesBinary(requireUnlocked(), buf);
   }
-  async function decryptBytesRaw(ivB64, dataB64) {
-    return CryptoEngine.decryptBytes(requireUnlocked(), ivB64, dataB64);
+  async function decryptBytesRaw(ivRaw, dataRaw) {
+    return CryptoEngine.decryptBytesBinary(requireUnlocked(), ivRaw, dataRaw);
   }
 
   // --- Bloqueo automático ---

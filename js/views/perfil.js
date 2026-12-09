@@ -295,14 +295,25 @@ const ViewPerfil = (() => {
       }
       lastAttachedFile = file;
       document.getElementById("labDocPreview").innerHTML = `<p class="text-sm text-muted">Comprimiendo…</p>`;
-      if (Ocr.isPdf(file)) {
-        const pageDataUrl = await PdfReader.renderFirstPageToDataUrl(file);
-        labDocDataUrl = await UI.dataUrlToThumbnail(pageDataUrl, { targetMaxBytes: 220 * 1024, startDim: 1080, minDim: 480 });
-      } else {
-        labDocDataUrl = await UI.fileToThumbnail(file, { targetMaxBytes: 220 * 1024, startDim: 1080, minDim: 480 });
+      let multiPageAviso = "";
+      try {
+        if (Ocr.isPdf(file)) {
+          const { dataUrl: pageDataUrl, numPages } = await PdfReader.renderFirstPageToDataUrl(file);
+          labDocDataUrl = await UI.dataUrlToThumbnail(pageDataUrl, { targetMaxBytes: 220 * 1024, startDim: 1080, minDim: 480 });
+          if (numPages > 1) {
+            multiPageAviso = `<div class="banner yellow" style="margin-top:6px;"><div class="text-sm">⚠️ Este PDF tiene ${numPages} páginas. El reconocimiento automático (OCR) SOLO lee la primera: si el valor que buscas está en otra página, revisa y rellénalo a mano.</div></div>`;
+          }
+        } else {
+          labDocDataUrl = await UI.fileToThumbnail(file, { targetMaxBytes: 220 * 1024, startDim: 1080, minDim: 480 });
+        }
+      } catch (err) {
+        document.getElementById("labDocPreview").innerHTML = `<p class="text-sm text-muted">No se ha podido procesar el archivo (${(err && err.message) || "error desconocido"}). Prueba con otra foto o PDF.</p>`;
+        labDocDataUrl = null;
+        return;
       }
       document.getElementById("labDocPreview").innerHTML = `
         <img src="${labDocDataUrl}" style="width:100%; border-radius:12px; margin-top:6px;" />
+        ${multiPageAviso}
         <button type="button" class="btn secondary small" id="ocrBtn" style="margin-top:8px;">🔍 Reconocer automáticamente</button>
         <div id="ocrStatus" class="text-sm text-muted" style="margin-top:4px;"></div>
       `;

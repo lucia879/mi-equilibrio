@@ -20,11 +20,21 @@ const PdfReader = (() => {
   }
 
   // file: objeto File de un <input type="file">. Devuelve un dataURL PNG
-  // de la primera página, a una resolución razonable para OCR.
+  // de la primera página (a una resolución razonable para OCR) y el
+  // número total de páginas del PDF, para poder avisar si el documento
+  // tiene más de una: el OCR de esta app SOLO lee la primera (ver
+  // LIMITACIONES.md).
   async function renderFirstPageToDataUrl(file, { scale = 2 } = {}) {
     const mod = await ensurePdfjs();
     const buf = await file.arrayBuffer();
-    const pdf = await mod.getDocument({ data: new Uint8Array(buf) }).promise;
+    // La limpieza se hace con loadingTask.destroy(), NO con pdf.destroy()
+    // (el objeto que devuelve "pdf.js" al resolver .promise no tiene ese
+    // método en esta versión vendorizada; llamarlo ahí lanzaba un error en
+    // CADA PDF, real, descubierto al añadir aquí la comprobación de
+    // numPages — bug previo a este cambio, no introducido por él).
+    const loadingTask = mod.getDocument({ data: new Uint8Array(buf) });
+    const pdf = await loadingTask.promise;
+    const numPages = pdf.numPages;
     const page = await pdf.getPage(1);
     const viewport = page.getViewport({ scale });
     const canvas = document.createElement("canvas");
@@ -33,8 +43,8 @@ const PdfReader = (() => {
     const ctx = canvas.getContext("2d");
     await page.render({ canvasContext: ctx, viewport }).promise;
     const dataUrl = canvas.toDataURL("image/png");
-    await pdf.destroy();
-    return dataUrl;
+    await loadingTask.destroy();
+    return { dataUrl, numPages };
   }
 
   return { renderFirstPageToDataUrl };

@@ -74,15 +74,18 @@ const ViewRegistrar = (() => {
       fotoFile = file;
       document.getElementById("fotoPreview").innerHTML = `<p class="text-sm text-muted">Comprimiendo foto…</p>`;
       document.getElementById("aiBox").innerHTML = "";
+      // El reconocimiento analiza la foto ORIGINAL (antes de comprimir, con
+      // más detalle disponible); se lanza en paralelo, no espera a la
+      // compresión, que es solo para lo que se guarda y se previsualiza.
+      renderAiBox(file);
       await regenerarFoto();
-      renderAiBox(fotoDataUrl);
     }
     async function regenerarFoto() {
       if (!fotoFile) return;
       const altaCalidad = document.getElementById("fCalidadAlta").checked;
       fotoDataUrl = altaCalidad
         ? await UI.fileToThumbnail(fotoFile, { targetMaxBytes: 220 * 1024, startDim: 1080, minDim: 480 })
-        : await UI.fileToThumbnail(fotoFile);
+        : await UI.fileToThumbnail(fotoFile, { targetMaxBytes: (Store.getSettings().calidadFotoKB || 30) * 1024 });
       renderPreview();
     }
     document.getElementById("fCalidadAlta").onchange = async () => {
@@ -123,7 +126,7 @@ const ViewRegistrar = (() => {
     };
   }
 
-  async function renderAiBox(fotoDataUrl) {
+  async function renderAiBox(file) {
     const box = document.getElementById("aiBox");
     if (!box) return;
     const activado = await AiFood.isModelDownloaded();
@@ -142,7 +145,7 @@ const ViewRegistrar = (() => {
             box.innerHTML = `<p class="text-sm text-muted">Descargando modelo… ${Math.round(frac * 100)}%</p>`;
           });
           UI.showToast("Reconocimiento de alimentos activado");
-          renderAiBox(fotoDataUrl);
+          renderAiBox(file);
         } catch (err) {
           box.innerHTML = `<p class="text-sm text-muted">No se pudo activar (${err.message}).</p>`;
         }
@@ -150,8 +153,10 @@ const ViewRegistrar = (() => {
       return;
     }
     box.innerHTML = `<p class="text-sm text-muted">Analizando foto…</p>`;
-    const img = new Image();
-    img.onload = async () => {
+    try {
+      // Se analiza la foto ORIGINAL (sin comprimir todavía) para que el
+      // reconocimiento tenga el máximo detalle disponible.
+      const img = await UI.fileToImage(file);
       const top = await AiFood.predict(img);
       if (!top || !top.length) {
         box.innerHTML = "";
@@ -167,9 +172,9 @@ const ViewRegistrar = (() => {
           document.getElementById("fNombre").value = top[Number(btn.dataset.i)].label.split(",")[0];
         };
       });
-    };
-    img.onerror = () => { box.innerHTML = ""; };
-    img.src = fotoDataUrl;
+    } catch (e) {
+      box.innerHTML = "";
+    }
   }
 
   function openDeposicionRapida() {

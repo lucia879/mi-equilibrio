@@ -1,9 +1,22 @@
 // Version e historial de cambios de la app, mostrados en Mi perfil >
 // Ajustes. Actualizar APP_VERSION/APP_RELEASE_DATE y anadir una entrada al
 // principio de APP_CHANGELOG en cada publicacion relevante.
-window.APP_VERSION = "2026.12.09b";
+window.APP_VERSION = "2026.12.09c";
 window.APP_RELEASE_DATE = "9 de diciembre de 2026";
 window.APP_CHANGELOG = [
+  {
+    version: "2026.12.09c",
+    notas: [
+      "Seguridad: PBKDF2 subido a 600.000 iteraciones (antes 210.000), con migracion automatica y silenciosa al desbloquear; sin riesgo para datos ya guardados.",
+      "Indicador visual de fortaleza al escribir cualquier contrasena (configuracion inicial, cambio de contrasena, copia de seguridad).",
+      "El modelo de reconocimiento de alimentos y el paquete de OCR se verifican ahora tambien contra un hash fijo de origen independiente al descargarlos, no solo contra si mismos.",
+      "Fotos nuevas mas ligeras por defecto (~30KB, antes ~50KB) y calidad configurable (20/30/35KB) en Almacenamiento; el reconocimiento de alimentos analiza la foto antes de comprimirla.",
+      "Almacenamiento: tres avisos de tamano configurables (250/500/1000MB), proyeccion a 10 anos, borrado de fotos antiguas conservando los datos de las comidas, y el apartado de documentos ya mide su tamano real.",
+      "Aviso en pantalla si un PDF de analitica tiene varias paginas: el reconocimiento automatico solo lee la primera.",
+      "Corregido un fallo que impedia adjuntar correctamente un PDF de analitica.",
+      "Almacenamiento mas eficiente de fotos, documentos y modelos (sin conversion innecesaria a texto Base64); compatible con todo lo ya guardado.",
+    ],
+  },
   {
     version: "2026.12.09b",
     notas: [

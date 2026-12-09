@@ -28,13 +28,20 @@ const ViewLock = (() => {
         <div class="lock-logo">🌿</div>
         <h2>Configura tu acceso</h2>
         <p class="text-sm text-muted">Antes de usar Mi Equilibrio, crea una contraseña de respaldo. Es la única forma de recuperar tus datos si cambias de iPhone o Face ID deja de funcionar: sin ella, nadie (ni siquiera nosotros) puede acceder a tus datos ni recuperar la contraseña.</p>
-        <div class="field"><label>Contraseña de respaldo (mínimo 6 caracteres)</label><input type="password" id="setupPass1" /></div>
+        <div class="field">
+          <label>Contraseña de respaldo (mínimo 6 caracteres)</label>
+          <input type="password" id="setupPass1" />
+          ${PasswordStrength.renderBarHTML()}
+        </div>
         <div class="field"><label>Repítela</label><input type="password" id="setupPass2" /></div>
         <button class="btn" id="setupBtn">Crear y continuar</button>
         <p class="text-sm text-muted" id="setupMsg"></p>
         ${emergencyBanner()}
       </div>
     `;
+    const setupPass1El = document.getElementById("setupPass1");
+    const strengthBox = setupPass1El.closest(".field").querySelector(".pw-strength");
+    setupPass1El.addEventListener("input", () => PasswordStrength.updateBar(strengthBox, setupPass1El.value));
     document.getElementById("setupBtn").onclick = async () => {
       const p1 = document.getElementById("setupPass1").value;
       const p2 = document.getElementById("setupPass2").value;

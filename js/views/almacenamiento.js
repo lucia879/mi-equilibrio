@@ -3,7 +3,12 @@
 // fotos y el modelo de IA on-device no estén integrados, sus apartados
 // aparecen a 0 (ver LIMITACIONES.md), pero la estructura ya está lista.
 const ViewAlmacenamiento = (() => {
-  const LIMITE_KEY = "limiteAlmacenamientoMb";
+  const UMBRALES = [
+    { key: "avisoMb250", defaultMb: 250 },
+    { key: "avisoMb500", defaultMb: 500 },
+    { key: "avisoMb1000", defaultMb: 1000 },
+  ];
+  const CALIDAD_OPCIONES = [20, 30, 35];
 
   function fmtMb(bytes) {
     return (bytes / (1024 * 1024)).toFixed(2);
@@ -23,9 +28,16 @@ const ViewAlmacenamiento = (() => {
         <div id="growthBox" class="text-sm text-muted"></div>
       </div>
       <div class="card">
-        <h3>Límite de almacenamiento</h3>
-        <p class="text-sm text-muted">Un aviso (no un borrado automático) cuando el total medido supere este límite.</p>
-        <div class="field"><label>Límite (MB), 0 = sin límite</label><input type="number" id="limiteMb" min="0" /></div>
+        <h3>Calidad de las fotos nuevas</h3>
+        <p class="text-sm text-muted">Tamaño objetivo de la miniatura que se guarda al fotografiar una comida (no afecta a las fotos ya guardadas). Puedes elegir "alta calidad" al guardar una foto concreta sin cambiar esto.</p>
+        <div class="field"><label>Calidad por defecto</label>
+          <select id="calidadFotoSel">${CALIDAD_OPCIONES.map((kb) => `<option value="${kb}">~${kb} KB</option>`).join("")}</select>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Avisos de almacenamiento</h3>
+        <p class="text-sm text-muted">Un aviso (no un borrado automático) cuando el total medido supere cada uno de estos límites.</p>
+        ${UMBRALES.map((u) => `<div class="field"><label>Aviso a partir de (MB), 0 = desactivado</label><input type="number" id="${u.key}" min="0" /></div>`).join("")}
         <div id="limiteMsg" class="text-sm"></div>
       </div>
       <div class="card">
@@ -45,9 +57,15 @@ const ViewAlmacenamiento = (() => {
           <p class="text-sm text-muted" style="margin:0;">Seguro: solo borra la copia local de consultas a Open Food Facts; se puede volver a consultar cuando haga falta.</p>
         </div>
         <div class="col" style="margin-top:10px;">
-          <button class="btn secondary" id="compressOldBtn">🖼️ Comprimir fotos antiguas</button>
+          <button class="btn secondary" id="compressOldBtn">🖼️ Comprimir fotos antiguas (todas de golpe)</button>
           <button class="btn secondary" id="findDupBtn">🔍 Detectar fotos duplicadas</button>
           <div id="photoToolsMsg" class="text-sm text-muted"></div>
+        </div>
+        <div class="col" style="margin-top:14px;">
+          <p class="text-sm" style="margin:0;"><strong>Borrar solo las fotos, conservando los datos</strong></p>
+          <p class="text-sm text-muted" style="margin:0 0 6px;">Borra la imagen de las fotos anteriores a la fecha elegida. El registro de la comida, lo que comiste y cómo te sentó se conservan siempre: solo desaparece la fotografía. Nada se borra sin tu confirmación explícita aquí.</p>
+          <div class="field"><label>Borrar fotos anteriores a</label><input type="date" id="borrarAntesFecha" max="${Store.todayISO()}" /></div>
+          <button class="btn danger" id="deleteOldKeepDataBtn">🗑️ Borrar esas fotos (conservando los datos)</button>
         </div>
       </div>
     `;
@@ -56,6 +74,7 @@ const ViewAlmacenamiento = (() => {
     renderAiModelBox();
     renderOcrModelBox();
     wireLimit();
+    wireCalidad();
     document.getElementById("fotosDia").oninput = () => renderBreakdown(); // recalcula proyección sin repetir la medición
     document.getElementById("clearCacheBtn").onclick = () => {
       Store.clearScannedProductsCache();
@@ -65,10 +84,22 @@ const ViewAlmacenamiento = (() => {
     };
     document.getElementById("compressOldBtn").onclick = compressOldPhotos;
     document.getElementById("findDupBtn").onclick = findDuplicates;
+    document.getElementById("deleteOldKeepDataBtn").onclick = deleteOldPhotosKeepingData;
+  }
+
+  function wireCalidad() {
+    const sel = document.getElementById("calidadFotoSel");
+    const settings = Store.getSettings();
+    sel.value = String(CALIDAD_OPCIONES.includes(settings.calidadFotoKB) ? settings.calidadFotoKB : 30);
+    sel.onchange = () => {
+      Store.saveSettings({ calidadFotoKB: Number(sel.value) });
+      UI.showToast("Calidad de fotos nuevas actualizada");
+    };
   }
 
   async function compressOldPhotos() {
     const msg = document.getElementById("photoToolsMsg");
+    if (!confirm("¿Recomprimir todas las fotos guardadas que superen el tamaño objetivo actual? El registro de cada comida no cambia, solo la imagen pesará menos. Puede tardar unos segundos si tienes muchas fotos.")) return;
     msg.textContent = "Revisando fotos guardadas…";
     try {
       const { procesadas, ahorradoBytes } = await Store.recompressOldPhotos((frac) => {
@@ -82,6 +113,24 @@ const ViewAlmacenamiento = (() => {
       Photos.clearCache();
     } catch (e) {
       msg.textContent = "No se ha podido completar la compresión: " + e.message;
+    }
+  }
+
+  async function deleteOldPhotosKeepingData() {
+    const msg = document.getElementById("photoToolsMsg");
+    const fecha = document.getElementById("borrarAntesFecha").value;
+    if (!fecha) { msg.textContent = "Elige antes una fecha."; return; }
+    if (!confirm(`¿Borrar la IMAGEN de todas las fotos anteriores al ${fecha}? Los registros de esas comidas (nombre, ingredientes, cómo te sentaron) se conservan; solo se borra la fotografía. Esto no se puede deshacer.`)) return;
+    try {
+      const { borradas } = await Store.deleteOldPhotosKeepingData(fecha);
+      msg.textContent = borradas
+        ? `Listo: ${borradas} foto(s) borrada(s). Los datos de esas comidas siguen intactos.`
+        : "No había fotos anteriores a esa fecha.";
+      lastBreakdown = null;
+      renderBreakdown();
+      Photos.clearCache();
+    } catch (e) {
+      msg.textContent = "No se ha podido completar el borrado: " + e.message;
     }
   }
 
@@ -208,7 +257,7 @@ const ViewAlmacenamiento = (() => {
       ["📒 Registros (perfil, comidas, diario, medicación, citas...)", b.registros.bytes],
       ["🍲 Recetario personal", b.recetas.bytes],
       ["🖼️ Fotos", b.fotos.bytes, `${b.fotos.count} foto(s)`],
-      ["📄 Documentos (analíticas, informes)", b.documentos.bytes, b.documentos.nota],
+      ["📄 Documentos (analíticas, informes)", b.documentos.bytes, `${b.documentos.count} documento(s)`],
       ["🤖 Modelos de IA on-device", b.modelosIA.bytes, b.modelosIA.count ? `${b.modelosIA.count} modelo(s)` : "ninguno instalado"],
       ["🗑️ Caché (productos escaneados)", b.cache.bytes],
     ];
@@ -242,29 +291,35 @@ const ViewAlmacenamiento = (() => {
       → a <strong>1 año</strong>: ${fmtMb(b.medidoTotalBytes + perAnio)} MB en total (${fmtMb(perAnio)} MB nuevos)<br>
       → a <strong>3 años</strong>: ${fmtMb(b.medidoTotalBytes + perAnio * 3)} MB en total<br>
       → a <strong>5 años</strong>: ${fmtMb(b.medidoTotalBytes + perAnio * 5)} MB en total<br>
+      → a <strong>10 años</strong>: ${fmtMb(b.medidoTotalBytes + perAnio * 10)} MB en total<br>
       <span class="text-sm">(solo fotos nuevas; el resto de datos —registros, diario— pesa muy poco en comparación. No incluye originales si decides conservar alguno en mayor calidad.)</span>`;
   }
 
   function wireLimit() {
     const settings = Store.getSettings();
-    document.getElementById("limiteMb").value = settings[LIMITE_KEY] || 0;
-    document.getElementById("limiteMb").onchange = (e) => {
-      Store.saveSettings({ [LIMITE_KEY]: Number(e.target.value) || 0 });
-      if (lastBreakdown) checkLimit(lastBreakdown);
-    };
+    UMBRALES.forEach((u) => {
+      const input = document.getElementById(u.key);
+      input.value = settings[u.key] != null ? settings[u.key] : u.defaultMb;
+      input.onchange = (e) => {
+        Store.saveSettings({ [u.key]: Number(e.target.value) || 0 });
+        if (lastBreakdown) checkLimit(lastBreakdown);
+      };
+    });
   }
 
   function checkLimit(b) {
     const settings = Store.getSettings();
-    const limitMb = settings[LIMITE_KEY] || 0;
     const msg = document.getElementById("limiteMsg");
     if (!msg) return;
-    if (!limitMb) { msg.textContent = ""; return; }
     const usedMb = b.medidoTotalBytes / (1024 * 1024);
-    if (usedMb > limitMb) {
-      msg.innerHTML = `<span style="color: var(--danger); font-weight:700;">⚠️ Has superado tu límite de ${limitMb} MB (llevas ${usedMb.toFixed(1)} MB). Nada se borra automáticamente; valora liberar espacio.</span>`;
+    const superados = UMBRALES
+      .map((u) => (settings[u.key] != null ? settings[u.key] : u.defaultMb))
+      .filter((mb) => mb > 0 && usedMb > mb);
+    if (superados.length) {
+      const mayor = Math.max(...superados);
+      msg.innerHTML = `<span style="color: var(--danger); font-weight:700;">⚠️ Has superado tu aviso de ${mayor} MB (llevas ${usedMb.toFixed(1)} MB). Nada se borra automáticamente; valora liberar espacio.</span>`;
     } else {
-      msg.textContent = `Dentro de tu límite: ${usedMb.toFixed(1)} de ${limitMb} MB.`;
+      msg.textContent = `Llevas ${usedMb.toFixed(1)} MB usados.`;
     }
   }
 

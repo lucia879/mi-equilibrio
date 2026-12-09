@@ -128,7 +128,7 @@ const UI = (() => {
   // garantiza el mínimo (una foto muy simple puede pesar menos), solo
   // evita superar el máximo. El re-encode en canvas también descarta, como
   // efecto colateral, cualquier metadato EXIF/GPS del original.
-  function renderThumbnailFromImage(img, { targetMaxBytes = 50 * 1024, startDim = 640, minDim = 240 } = {}) {
+  function renderThumbnailFromImage(img, { targetMaxBytes = 30 * 1024, startDim = 640, minDim = 240 } = {}) {
     const render = (dim, quality) => {
       let { width, height } = img;
       if (width > height && width > dim) { height = Math.round((height * dim) / width); width = dim; }
@@ -168,6 +168,19 @@ const UI = (() => {
       const reader = new FileReader();
       reader.onerror = reject;
       reader.onload = () => loadImage(reader.result).then((img) => resolve(renderThumbnailFromImage(img, opts)), reject);
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // Carga un <input type="file"> como Image SIN comprimir (resolución
+  // original): se usa para que el reconocimiento de alimentos analice la
+  // foto antes de reducirla a la miniatura que se guarda, con más detalle
+  // disponible para acertar.
+  function fileToImage(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = reject;
+      reader.onload = () => loadImage(reader.result).then(resolve, reject);
       reader.readAsDataURL(file);
     });
   }
@@ -219,7 +232,7 @@ const UI = (() => {
     return Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
   }
 
-  return { escapeHtml, showToast, openModal, closeModal, formatDateLong, formatDateShort, statusFromCheckin, statusLabel, el, debounce, clamp, fileToCompressedDataUrl, fileToThumbnail, dataUrlToThumbnail, computeDHash, hammingDistance, colorDistance };
+  return { escapeHtml, showToast, openModal, closeModal, formatDateLong, formatDateShort, statusFromCheckin, statusLabel, el, debounce, clamp, fileToCompressedDataUrl, fileToThumbnail, fileToImage, dataUrlToThumbnail, computeDHash, hammingDistance, colorDistance };
 })();
 
 window.UI = UI;

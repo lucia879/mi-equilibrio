@@ -119,7 +119,6 @@ const ViewPantry = (() => {
     const box = document.getElementById("pantryAiBox");
     if (!box) return;
     box.innerHTML = `<p class="text-sm text-muted">Cargando foto…</p>`;
-    const dataUrl = await UI.fileToThumbnail(file);
     const activado = await AiFood.isModelDownloaded();
     if (!activado) {
       box.innerHTML = `
@@ -143,8 +142,11 @@ const ViewPantry = (() => {
       return;
     }
     box.innerHTML = `<p class="text-sm text-muted">Analizando foto…</p>`;
-    const img = new Image();
-    img.onload = async () => {
+    try {
+      // Se analiza la foto a su resolución original (no se guarda en
+      // ningún momento, ver comentario arriba): no hace falta comprimirla
+      // antes de pasarla al reconocimiento.
+      const img = await UI.fileToImage(file);
       const top = await AiFood.predict(img);
       if (!top || !top.length) {
         box.innerHTML = `<p class="text-sm text-muted">No se ha podido sugerir nada para esta foto; escribe el nombre a mano.</p>`;
@@ -160,9 +162,9 @@ const ViewPantry = (() => {
           document.getElementById("fNombre").value = top[Number(btn.dataset.i)].label.split(",")[0];
         };
       });
-    };
-    img.onerror = () => { box.innerHTML = ""; };
-    img.src = dataUrl;
+    } catch (e) {
+      box.innerHTML = "";
+    }
   }
 
   // ---------------- ESCÁNER DE CÓDIGO DE BARRAS (Open Food Facts) ----------------

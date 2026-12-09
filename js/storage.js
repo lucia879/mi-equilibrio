@@ -104,6 +104,7 @@ async function getStorageBreakdown() {
   const records = await Db.getAll("records");
   const photos = await Db.getAll("photos");
   const models = await Db.getAll("models");
+  const labDocs = await Db.getAll("labDocs");
 
   let registrosBytes = 0, recetasBytes = 0, cacheBytes = 0;
   for (const r of records) {
@@ -116,15 +117,18 @@ async function getStorageBreakdown() {
 
   let fotosBytes = 0, fotosOriginalesBytes = 0;
   for (const p of photos) {
-    fotosBytes += b64Bytes(p.thumbIv) + b64Bytes(p.thumbData);
-    if (p.originalData) fotosOriginalesBytes += b64Bytes(p.originalIv) + b64Bytes(p.originalData);
+    fotosBytes += CryptoEngine.binaryByteLength(p.thumbIv) + CryptoEngine.binaryByteLength(p.thumbData);
+    if (p.originalData) fotosOriginalesBytes += CryptoEngine.binaryByteLength(p.originalIv) + CryptoEngine.binaryByteLength(p.originalData);
   }
 
   let modelosBytes = 0;
   for (const m of models) modelosBytes += m.sizeBytes || 0;
 
+  let documentosBytes = 0;
+  for (const d of labDocs) documentosBytes += CryptoEngine.binaryByteLength(d.iv) + CryptoEngine.binaryByteLength(d.data);
+
   const estimate = await Db.estimateUsage();
-  const medidoTotal = registrosBytes + recetasBytes + cacheBytes + fotosBytes + fotosOriginalesBytes + modelosBytes;
+  const medidoTotal = registrosBytes + recetasBytes + cacheBytes + fotosBytes + fotosOriginalesBytes + modelosBytes + documentosBytes;
 
   return {
     registros: { bytes: registrosBytes },
@@ -132,7 +136,7 @@ async function getStorageBreakdown() {
     cache: { bytes: cacheBytes },
     fotos: { bytes: fotosBytes + fotosOriginalesBytes, count: photos.length, soloMiniaturas: fotosOriginalesBytes === 0 },
     modelosIA: { bytes: modelosBytes, count: models.length },
-    documentos: { bytes: 0, nota: "Todavía no implementado (ver LIMITACIONES.md: OCR de analíticas)" },
+    documentos: { bytes: documentosBytes, count: labDocs.length },
     medidoTotalBytes: medidoTotal,
     estimadoSistema: estimate, // { usage, quota } según navigator.storage.estimate(), incluye además la app/caché del Service Worker
   };
@@ -148,7 +152,7 @@ async function savePhoto(dataUrl, { dateISO: fecha = todayISO(), nombre = "" } =
   const { mime, buf } = CryptoEngine.dataUrlToBytes(dataUrl);
   const enc = await Auth.encryptBytesRaw(buf);
   const id = uid();
-  const sizeBytes = b64Bytes(enc.iv) + b64Bytes(enc.data);
+  const sizeBytes = CryptoEngine.binaryByteLength(enc.iv) + CryptoEngine.binaryByteLength(enc.data);
   await Db.put("photos", {
     id,
     dateISO: fecha,
@@ -186,24 +190,48 @@ async function updatePhotoMeta(id, patch) {
 // Recomprime en el sitio las fotos guardadas por encima del tamaño objetivo
 // actual (por ejemplo, de una versión anterior de la app). Conserva el
 // mismo id, fecha y nombre; solo sustituye los bytes de la imagen.
-async function recompressOldPhotos(onProgress) {
-  const TARGET_BYTES = 60 * 1024;
+const DEFAULT_PHOTO_TARGET_BYTES = 30 * 1024;
+
+// Recomprime UNA foto ya guardada (mismo id, fecha y nombre; solo cambian
+// los bytes de la imagen). Se usa tanto desde la galería (una a una) como
+// desde recompressOldPhotos (en bloque).
+async function recompressPhoto(id, { targetMaxBytes = DEFAULT_PHOTO_TARGET_BYTES } = {}) {
+  const p = await Db.get("photos", id);
+  if (!p) return { ahorradoBytes: 0 };
+  const buf = await Auth.decryptBytesRaw(p.thumbIv, p.thumbData);
+  const dataUrl = CryptoEngine.bytesToDataUrl(buf, p.mime || "image/jpeg");
+  const recomprimido = await UI.dataUrlToThumbnail(dataUrl, { targetMaxBytes });
+  const { buf: newBuf } = CryptoEngine.dataUrlToBytes(recomprimido);
+  const enc = await Auth.encryptBytesRaw(newBuf);
+  const nuevoTamano = CryptoEngine.binaryByteLength(enc.iv) + CryptoEngine.binaryByteLength(enc.data);
+  const ahorradoBytes = (p.sizeBytes || 0) - nuevoTamano;
+  await Db.put("photos", { ...p, thumbIv: enc.iv, thumbData: enc.data, sizeBytes: nuevoTamano });
+  return { ahorradoBytes: Math.max(0, ahorradoBytes) };
+}
+
+async function recompressOldPhotos(onProgress, { targetMaxBytes = DEFAULT_PHOTO_TARGET_BYTES } = {}) {
+  const UMBRAL_BYTES = Math.round(targetMaxBytes * 1.3); // margen: no recomprime fotos que ya están cerca del objetivo
   const all = await Db.getAll("photos");
-  const candidatos = all.filter((p) => (p.sizeBytes || 0) > TARGET_BYTES);
+  const candidatos = all.filter((p) => (p.sizeBytes || 0) > UMBRAL_BYTES);
   let ahorradoBytes = 0;
   for (let i = 0; i < candidatos.length; i++) {
-    const p = candidatos[i];
-    const buf = await Auth.decryptBytesRaw(p.thumbIv, p.thumbData);
-    const dataUrl = CryptoEngine.bytesToDataUrl(buf, p.mime || "image/jpeg");
-    const recomprimido = await UI.dataUrlToThumbnail(dataUrl, { targetMaxBytes: 50 * 1024 });
-    const { buf: newBuf } = CryptoEngine.dataUrlToBytes(recomprimido);
-    const enc = await Auth.encryptBytesRaw(newBuf);
-    const nuevoTamano = b64Bytes(enc.iv) + b64Bytes(enc.data);
-    ahorradoBytes += (p.sizeBytes || 0) - nuevoTamano;
-    await Db.put("photos", { ...p, thumbIv: enc.iv, thumbData: enc.data, sizeBytes: nuevoTamano });
+    const { ahorradoBytes: ahorro } = await recompressPhoto(candidatos[i].id, { targetMaxBytes });
+    ahorradoBytes += ahorro;
     if (onProgress) onProgress((i + 1) / candidatos.length);
   }
   return { procesadas: candidatos.length, ahorradoBytes: Math.max(0, ahorradoBytes) };
+}
+
+// Borra solo la IMAGEN de las fotos anteriores a `beforeDateISO` (exclusive
+// del lado del llamador: decide él el filtro), conservando siempre el
+// registro de comida/diario y sus datos nutricionales/digestivos — nunca
+// borra nada automáticamente; se llama solo a petición explícita del
+// usuario, tras su propia confirmación en la pantalla.
+async function deleteOldPhotosKeepingData(beforeDateISO) {
+  const all = await Db.getAll("photos");
+  const candidatos = all.filter((p) => p.dateISO && p.dateISO < beforeDateISO);
+  for (const p of candidatos) await Db.delete("photos", p.id);
+  return { borradas: candidatos.length };
 }
 
 // Agrupa fotos casi idénticas (hash perceptivo, sin enviar nada fuera del
@@ -856,7 +884,11 @@ async function downloadEncryptedBackup(password) {
   if (!password || password.length < 6) throw new Error("Usa una contraseña de al menos 6 caracteres para la copia de seguridad.");
   const payload = await exportBackup();
   const salt = CryptoEngine.randomBytes(16);
-  const iterations = 210000;
+  // Mínimo OWASP (2023) para PBKDF2-HMAC-SHA256. Una copia de seguridad ya
+  // descargada con menos iteraciones sigue restaurándose sin problema: su
+  // propio número de iteraciones viaja guardado en el propio archivo
+  // (`kdf.iterations`, leído en importEncryptedBackup).
+  const iterations = 600000;
   const kek = await CryptoEngine.pbkdf2DeriveKey(password, salt, iterations);
   const enc = await CryptoEngine.encryptJSON(kek, payload);
   const fileObj = {
@@ -914,7 +946,7 @@ async function importBackup(payload, { merge = false } = {}) {
         mime,
         thumbIv: enc.iv,
         thumbData: enc.data,
-        sizeBytes: b64Bytes(enc.iv) + b64Bytes(enc.data),
+        sizeBytes: CryptoEngine.binaryByteLength(enc.iv) + CryptoEngine.binaryByteLength(enc.data),
         createdAt: p.createdAt || Date.now(),
       });
     } catch (e) {
@@ -1031,6 +1063,8 @@ window.Store = {
   updatePhotoMeta,
   getPhotoGallery,
   recompressOldPhotos,
+  recompressPhoto,
+  deleteOldPhotosKeepingData,
   findDuplicatePhotos,
   exportBackup,
   downloadEncryptedBackup,

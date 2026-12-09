@@ -22,7 +22,11 @@ const ViewPrivacidad = (() => {
         <h3>Contraseña de respaldo</h3>
         <p class="text-sm text-muted">Esta contraseña SIEMPRE puede desbloquear la app, con o sin Face ID. Si la olvidas y también pierdes el acceso a Face ID, no hay forma de recuperar los datos: no existe ningún "recuperar contraseña" por tu email ni por ningún otro medio (no hay servidor que pueda hacerlo).</p>
         <div class="field"><label>Contraseña de respaldo actual</label><input type="password" id="curPass" placeholder="Solo si vas a cambiarla" /></div>
-        <div class="field"><label>Contraseña nueva</label><input type="password" id="newPass" /></div>
+        <div class="field">
+          <label>Contraseña nueva</label>
+          <input type="password" id="newPass" />
+          ${PasswordStrength.renderBarHTML()}
+        </div>
         <div class="field"><label>Repite la contraseña nueva</label><input type="password" id="newPass2" /></div>
         <button class="btn secondary" id="changePassBtn">Cambiar contraseña de respaldo</button>
       </div>
@@ -41,7 +45,11 @@ const ViewPrivacidad = (() => {
         <h3>Copia de seguridad cifrada</h3>
         <p class="text-sm text-muted">El archivo exportado está cifrado con una contraseña que tú eliges aquí (puede ser igual o distinta a la de desbloqueo). Sin esa contraseña, el archivo es ilegible para cualquiera, incluido tú mismo si la olvidas.</p>
         <div id="backupStatusBox"></div>
-        <div class="field"><label>Contraseña para esta copia de seguridad</label><input type="password" id="backupPass" /></div>
+        <div class="field">
+          <label>Contraseña para esta copia de seguridad</label>
+          <input type="password" id="backupPass" />
+          ${PasswordStrength.renderBarHTML()}
+        </div>
         <button class="btn secondary" id="exportBtn">⬇️ Exportar copia de seguridad cifrada (.json)</button>
         <div class="field" style="margin-top:14px;"><label>Restaurar desde un archivo</label>
           <input type="file" id="importFile" accept="application/json" />
@@ -159,6 +167,13 @@ const ViewPrivacidad = (() => {
   }
 
   function wireActions() {
+    const newPassEl = document.getElementById("newPass");
+    const newPassStrength = newPassEl.closest(".field").querySelector(".pw-strength");
+    newPassEl.addEventListener("input", () => PasswordStrength.updateBar(newPassStrength, newPassEl.value));
+    const backupPassEl = document.getElementById("backupPass");
+    const backupPassStrength = backupPassEl.closest(".field").querySelector(".pw-strength");
+    backupPassEl.addEventListener("input", () => PasswordStrength.updateBar(backupPassStrength, backupPassEl.value));
+
     document.getElementById("changePassBtn").onclick = async () => {
       const p1 = document.getElementById("newPass").value;
       const p2 = document.getElementById("newPass2").value;

@@ -18,6 +18,18 @@
 const Ocr = (() => {
   const LANGDATA_ID = "ocr-tessdata-spa";
   const LANGDATA_URL = "models/spa.traineddata";
+  // SHA-256 calculado sobre la copia de este archivo que lleva este
+  // repositorio, cotejado contra el repositorio oficial
+  // tesseract-ocr/tessdata_fast (rama main): mismo tamaño exacto en bytes
+  // (2.294.433) y mismo git blob SHA-1 publicado por GitHub para ese
+  // archivo en el momento de esta comprobación (9-dic-2026). No ha sido
+  // posible descargar el archivo original en este entorno para comparar
+  // byte a byte el SHA-256 (ver INFORME_SEGURIDAD_AMPLIADO); el tamaño y
+  // el blob SHA-1 coincidentes son una verificación independiente fuerte,
+  // aunque no absoluta. Como en el modelo de alimentos, esto protege sobre
+  // todo frente a una alteración posterior del archivo YA en este
+  // repositorio/GitHub Pages, no solo frente a corrupción accidental.
+  const EXPECTED_SHA256 = "6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464";
   const TESSERACT_JS_URL = "./vendor/tesseract/tesseract.esm.min.js"; // relativo a este archivo (js/ocr.js), vía import()
   // Tesseract.js crea su Worker con estas rutas resueltas contra la página (document.baseURI),
   // no contra este archivo, así que aquí sí hace falta el prefijo "js/" completo.
@@ -61,6 +73,9 @@ const Ocr = (() => {
     let offset = 0;
     for (const c of chunks) { bytes.set(c, offset); offset += c.byteLength; }
     const hash = await CryptoEngine.sha256Hex(bytes.buffer);
+    if (hash !== EXPECTED_SHA256) {
+      throw new Error("El archivo descargado no coincide con el paquete verificado (hash distinto). Por seguridad, no se ha instalado. Prueba de nuevo más tarde o avisa de esto.");
+    }
     const enc = await Auth.encryptBytesRaw(bytes.buffer);
     await Db.put("models", {
       id: LANGDATA_ID,
@@ -132,7 +147,8 @@ const Ocr = (() => {
         reader.readAsDataURL(file);
       });
     }
-    return await PdfReader.renderFirstPageToDataUrl(file);
+    const { dataUrl } = await PdfReader.renderFirstPageToDataUrl(file);
+    return dataUrl;
   }
 
   // --- Reconocimiento + extracción de sugerencias (nunca inventa nada) ---

@@ -34,6 +34,19 @@ const AiFood = (() => {
   const MODEL_ID = "food-reco-v2-aiy";
   const OLD_MODEL_IDS = ["food-reco-v1"]; // modelo anterior (MobileNet genérico): se borra si quedaba descargado
   const MODEL_URL = "models/aiy-food-v1.tflite";
+  // SHA-256 obtenido en su día de una copia pública independiente del
+  // modelo original de Google (ver models/NOTICE-aiy-food-v1.txt,
+  // "Provenance of this copy"), NO calculado sobre este propio archivo
+  // servido por GitHub Pages. Al descargar, se compara contra ESTE valor
+  // fijo (no solo se guarda el hash del fichero recién bajado): así, si
+  // alguna vez el archivo de este repositorio quedara alterado (cuenta de
+  // GitHub comprometida, error de publicación...), la descarga se
+  // rechazaría en vez de instalar silenciosamente un modelo distinto al
+  // verificado. Limitación honesta: sigue siendo una verificación "a
+  // ciegas" frente a quien controle AMBOS extremos (este código fuente Y
+  // el archivo servido); no protege si el atacante cambia también esta
+  // constante. Ver INFORME_SEGURIDAD_AMPLIADO para el detalle completo.
+  const EXPECTED_SHA256 = "03dd6d9129501f97be00775d9e17b5d9ad13be730149352adb8f4ca953b7a650";
   const LITERT_JS_URL = "./vendor/litert/litertjs-core.js"; // relativo a este propio archivo (js/ai-food.js), no a la página
   const LITERT_WASM_URL = "js/vendor/litert/litert_wasm_internal.js";
   const INPUT_SIZE = 192;
@@ -119,6 +132,9 @@ const AiFood = (() => {
     }
     const modelBytes = concatChunks(chunks, received);
     const hash = await CryptoEngine.sha256Hex(modelBytes.buffer);
+    if (hash !== EXPECTED_SHA256) {
+      throw new Error("El archivo descargado no coincide con el modelo verificado (hash distinto). Por seguridad, no se ha instalado. Prueba de nuevo más tarde o avisa de esto.");
+    }
     const enc = await Auth.encryptBytesRaw(modelBytes.buffer);
     await Db.put("models", {
       id: MODEL_ID,

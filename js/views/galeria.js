@@ -61,11 +61,28 @@ const ViewGaleria = (() => {
       <img data-photo-id="${meta.id}" style="width:100%; border-radius:14px; margin:10px 0;" />
       <div class="row" style="gap:8px;">
         <button class="btn secondary" id="editMealBtn">✏️ Editar registro</button>
-        <button class="btn danger" id="delPhotoBtn">🗑️ Borrar esta foto</button>
+        <button class="btn secondary" id="compressPhotoBtn">🗜️ Comprimir esta foto</button>
       </div>
+      <button class="btn danger" id="delPhotoBtn" style="margin-top:8px;">🗑️ Borrar esta foto</button>
+      <p class="text-sm text-muted" id="photoActionMsg" style="margin-top:6px;"></p>
     `);
     document.getElementById("closeModalBtn").onclick = UI.closeModal;
     document.getElementById("editMealBtn").onclick = () => openEditMeal(meta);
+    document.getElementById("compressPhotoBtn").onclick = async () => {
+      const msg = document.getElementById("photoActionMsg");
+      msg.textContent = "Comprimiendo…";
+      try {
+        const { ahorradoBytes } = await Store.recompressPhoto(meta.id);
+        msg.textContent = ahorradoBytes > 0 ? `Listo: se han liberado ${(ahorradoBytes / 1024).toFixed(0)} KB.` : "Ya estaba al tamaño objetivo: nada que reducir.";
+        if (window.Photos) {
+          Photos.clearCache();
+          Photos.hydrate(document.getElementById("modalOverlay"));
+        }
+        loadGallery();
+      } catch (e) {
+        msg.textContent = "No se ha podido comprimir: " + e.message;
+      }
+    };
     document.getElementById("delPhotoBtn").onclick = async () => {
       if (!confirm("¿Borrar esta foto? Las comidas que la usaban dejarán de mostrarla.")) return;
       await Store.deletePhoto(meta.id);

@@ -1,4 +1,4 @@
-const CACHE_VERSION = "mec-v13";
+const CACHE_VERSION = "mec-v14";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
@@ -70,9 +70,21 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+// Las descargas de "models/..." (modelo de reconocimiento de alimentos,
+// paquete de idioma de OCR) son grandes (hasta ~31MB) y la app ya las
+// guarda cifradas por su cuenta en IndexedDB tras descargarlas una vez; no
+// se vuelven a pedir por red después. Cachearlas aquí también, sin cifrar,
+// sería una copia duplicada e innecesaria en Cache Storage. Se excluyen de
+// este cacheo genérico (si alguna vez hiciera falta volver a descargarlas,
+// simplemente iría a la red, como la primera vez).
+function isModelAsset(req) {
+  return new URL(req.url).pathname.includes("/models/");
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
+  if (isModelAsset(req)) return; // sin interceptar: va directo a la red, sin pasar por caches.match/put
 
   event.respondWith(
     caches.match(req).then((cached) => {
