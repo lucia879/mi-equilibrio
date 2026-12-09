@@ -264,12 +264,15 @@ const ViewPantry = (() => {
     }
     box.innerHTML = candidates
       .map(
-        ({ r, matched, total }) => `<div class="recipe-card" style="cursor:pointer;" onclick="UI.closeModal(); ViewAlimentacion.openRecipe('${r.id}')">
+        ({ r, matched, total }) => `<div class="recipe-card" style="cursor:pointer;" data-open-recipe="${r.id}">
           <div class="recipe-thumb">${r.icon}</div>
           <div class="recipe-info"><h4>${UI.escapeHtml(r.n)}</h4><div class="recipe-meta">⏱ ${r.t} min · ${matched}/${total} ingredientes en casa</div></div>
         </div>`
       )
       .join("");
+    box.querySelectorAll("[data-open-recipe]").forEach((el) => {
+      el.onclick = () => { UI.closeModal(); ViewAlimentacion.openRecipe(el.dataset.openRecipe); };
+    });
   }
 
   return { render };

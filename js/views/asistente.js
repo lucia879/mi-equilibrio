@@ -133,6 +133,9 @@ const ViewAsistente = (() => {
     box.querySelectorAll("[data-open]").forEach((btn) => {
       btn.onclick = () => { UI.closeModal(); ViewAlimentacion.openRecipe(btn.dataset.open); };
     });
+    box.querySelectorAll("[data-open-routine]").forEach((btn) => {
+      btn.onclick = () => { UI.closeModal(); ViewEjercicio.openRoutine(btn.dataset.openRoutine); };
+    });
   }
 
   const DIAS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
@@ -382,7 +385,7 @@ const ViewAsistente = (() => {
 
   function miniCardsHtmlExercise(items) {
     return items
-      .map((it) => `<div class="recipe-card" style="cursor:pointer; margin-top:6px;" onclick="UI.closeModal(); ViewEjercicio.openRoutine('${it.id}')">
+      .map((it) => `<div class="recipe-card" style="cursor:pointer; margin-top:6px;" data-open-routine="${it.id}">
           <div class="recipe-thumb">${it.icon}</div>
           <div class="recipe-info"><h4 style="font-size:13.5px;">${UI.escapeHtml(it.n)}</h4><div class="recipe-meta">⏱ ${it.duracion} min</div></div>
         </div>`)

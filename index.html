@@ -2,6 +2,11 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8" />
+<!-- Todo el codigo y los datos son locales: esta politica bloquea cualquier
+     script, estilo o conexion que no venga del propio origen de la app,
+     salvo la unica llamada de red real (Open Food Facts) y los data:/blob:
+     que usan las fotos cifradas en memoria. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://world.openfoodfacts.org; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
 <title>Mi Equilibrio — Mi bienestar digestivo</title>
 <meta name="description" content="Cuida de ti, a tu ritmo. Acompañamiento diario para vivir mejor con la enfermedad de Crohn." />

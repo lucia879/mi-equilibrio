@@ -85,12 +85,12 @@ const ViewRescate = (() => {
       </div>
       <div class="card flat">
         <h3>Ideas para tu siguiente comida</h3>
-        ${recipes.map((r) => `<div class="recipe-card" style="cursor:pointer;" onclick="UI.closeModal(); ViewAlimentacion.openRecipe('${r.id}')"><div class="recipe-thumb">${r.icon}</div><div class="recipe-info"><h4 style="font-size:13.5px;">${UI.escapeHtml(r.n)}</h4><div class="recipe-meta">⏱ ${r.t} min</div></div></div>`).join("")}
+        ${recipes.map((r) => `<div class="recipe-card" style="cursor:pointer;" data-open-recipe="${r.id}"><div class="recipe-thumb">${r.icon}</div><div class="recipe-info"><h4 style="font-size:13.5px;">${UI.escapeHtml(r.n)}</h4><div class="recipe-meta">⏱ ${r.t} min</div></div></div>`).join("")}
       </div>
       <div class="card flat">
         <h3>Actividad física / descanso</h3>
         ${exLevel === "brote" ? `<p class="text-sm">Prioriza el descanso. Solo movimiento muy suave si tus síntomas y tu equipo médico lo permiten.</p>` : ""}
-        ${exPicks.map((e) => `<div class="recipe-card" style="cursor:pointer;" onclick="UI.closeModal(); ViewEjercicio.openRoutine('${e.id}')"><div class="recipe-thumb">${e.icon}</div><div class="recipe-info"><h4 style="font-size:13.5px;">${UI.escapeHtml(e.n)}</h4><div class="recipe-meta">⏱ ${e.duracion} min</div></div></div>`).join("")}
+        ${exPicks.map((e) => `<div class="recipe-card" style="cursor:pointer;" data-open-routine="${e.id}"><div class="recipe-thumb">${e.icon}</div><div class="recipe-info"><h4 style="font-size:13.5px;">${UI.escapeHtml(e.n)}</h4><div class="recipe-meta">⏱ ${e.duracion} min</div></div></div>`).join("")}
       </div>
       ${jornada.inicio ? `<div class="card flat">
         <h3>Cómo adaptar tu jornada laboral</h3>
@@ -104,6 +104,12 @@ const ViewRescate = (() => {
       </div>` : ""}
       <div class="banner orange">⚠️ Este plan es orientativo. Si los síntomas son intensos, progresivos o no mejoran, contacta con tu equipo de Digestivo; ante signos de alarma, acude a urgencias o llama al 112.</div>
     `;
+    box.querySelectorAll("[data-open-recipe]").forEach((el) => {
+      el.onclick = () => { UI.closeModal(); ViewAlimentacion.openRecipe(el.dataset.openRecipe); };
+    });
+    box.querySelectorAll("[data-open-routine]").forEach((el) => {
+      el.onclick = () => { UI.closeModal(); ViewEjercicio.openRoutine(el.dataset.openRoutine); };
+    });
   }
 
   return { open };

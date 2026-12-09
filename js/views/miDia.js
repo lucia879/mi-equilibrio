@@ -154,7 +154,7 @@ const ViewMiDia = (() => {
         ${Object.entries(STATE_LABELS).map(([k, v]) => `<span class="pill small ${selected.has(k) ? "selected" : ""}" data-v="${k}">${v.icon} ${v.label}</span>`).join("")}
       </div>
       <div class="field" style="margin-top:12px;"><label>Intensidad: <span id="vInt">${prev ? prev.intensidad : 0}</span>/10</label>
-        <input type="range" min="0" max="10" id="fIntensidad" value="${prev ? prev.intensidad : 0}" oninput="document.getElementById('vInt').textContent=this.value" />
+        <input type="range" min="0" max="10" id="fIntensidad" value="${prev ? prev.intensidad : 0}" />
       </div>
       <div class="field"><label>Duración aproximada</label>
         <select id="fDuracion">
@@ -172,6 +172,9 @@ const ViewMiDia = (() => {
         else selected.add(p.dataset.v);
       };
     });
+    document.getElementById("fIntensidad").oninput = (e) => {
+      document.getElementById("vInt").textContent = e.target.value;
+    };
     document.getElementById("saveStateBtn").onclick = () => {
       if (!selected.size) return UI.showToast("Selecciona al menos un síntoma");
       const entry = Store.addSymptomEntry({
@@ -331,6 +334,8 @@ const ViewMiDia = (() => {
     if (!modoSencillo) renderTasks(getTodayTasks(today), today);
     document.getElementById("addWater250").onclick = () => { Store.addHydration(250, today); renderDashboardCards(today, current, profile); };
     document.getElementById("addWater100").onclick = () => { Store.addHydration(100, today); renderDashboardCards(today, current, profile); };
+    area.querySelectorAll("[data-open-recipe]").forEach((el) => { el.onclick = () => ViewAlimentacion.openRecipe(el.dataset.openRecipe); });
+    area.querySelectorAll("[data-open-routine]").forEach((el) => { el.onclick = () => ViewEjercicio.openRoutine(el.dataset.openRoutine); });
   }
 
   function pickWellnessCategory(state) {
@@ -348,13 +353,13 @@ const ViewMiDia = (() => {
     return pool.length ? pool[seed % pool.length] : null;
   }
   function recipeMiniRow(r) {
-    return `<div class="recipe-card" style="cursor:pointer;" onclick="ViewAlimentacion.openRecipe('${r.id}')">
+    return `<div class="recipe-card" style="cursor:pointer;" data-open-recipe="${r.id}">
       <div class="recipe-thumb">${r.icon}</div>
       <div class="recipe-info"><h4>${UI.escapeHtml(r.n)}</h4><div class="recipe-meta">⏱ ${r.t} min · ${r.kcal} kcal</div></div>
     </div>`;
   }
   function exerciseMiniRow(ex) {
-    return `<div class="recipe-card" style="cursor:pointer;" onclick="ViewEjercicio.openRoutine('${ex.id}')">
+    return `<div class="recipe-card" style="cursor:pointer;" data-open-routine="${ex.id}">
       <div class="recipe-thumb">${ex.icon}</div>
       <div class="recipe-info"><h4>${UI.escapeHtml(ex.n)}</h4><div class="recipe-meta">⏱ ${ex.duracion} min · Intensidad ${ex.intensidad}</div></div>
     </div>`;

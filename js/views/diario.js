@@ -200,10 +200,10 @@ const ViewDiario = (() => {
         <div class="row wrap" id="fSintomas">${SINTOMAS_OPCIONES.map((s) => `<span class="pill small ${(e.sintomas || []).includes(s) ? "selected" : ""}" data-v="${s}">${s}</span>`).join("")}</div>
       </div>
       <div class="grid-2">
-        <div class="field"><label>Dolor (0-10): <span id="vd">${e.dolor ?? 0}</span></label><input type="range" min="0" max="10" id="fDolor" value="${e.dolor ?? 0}" oninput="document.getElementById('vd').textContent=this.value" /></div>
-        <div class="field"><label>Hinchazón (0-10): <span id="vh">${e.hinchazon ?? 0}</span></label><input type="range" min="0" max="10" id="fHinchazon" value="${e.hinchazon ?? 0}" oninput="document.getElementById('vh').textContent=this.value" /></div>
-        <div class="field"><label>Energía (0-10): <span id="ve">${e.energia ?? 5}</span></label><input type="range" min="0" max="10" id="fEnergia" value="${e.energia ?? 5}" oninput="document.getElementById('ve').textContent=this.value" /></div>
-        <div class="field"><label>Estrés (0-10): <span id="ves">${e.estres ?? 3}</span></label><input type="range" min="0" max="10" id="fEstres" value="${e.estres ?? 3}" oninput="document.getElementById('ves').textContent=this.value" /></div>
+        <div class="field"><label>Dolor (0-10): <span id="vd">${e.dolor ?? 0}</span></label><input type="range" min="0" max="10" id="fDolor" value="${e.dolor ?? 0}" /></div>
+        <div class="field"><label>Hinchazón (0-10): <span id="vh">${e.hinchazon ?? 0}</span></label><input type="range" min="0" max="10" id="fHinchazon" value="${e.hinchazon ?? 0}" /></div>
+        <div class="field"><label>Energía (0-10): <span id="ve">${e.energia ?? 5}</span></label><input type="range" min="0" max="10" id="fEnergia" value="${e.energia ?? 5}" /></div>
+        <div class="field"><label>Estrés (0-10): <span id="ves">${e.estres ?? 3}</span></label><input type="range" min="0" max="10" id="fEstres" value="${e.estres ?? 3}" /></div>
       </div>
       <div class="field"><label>Escala de Bristol</label>
         <select id="fBristol"><option value="">Sin registrar</option>${[1,2,3,4,5,6,7].map((n) => `<option value="${n}" ${String(e.bristol) === String(n) ? "selected" : ""}>Tipo ${n}</option>`).join("")}</select>
@@ -219,6 +219,11 @@ const ViewDiario = (() => {
       <button class="btn" id="saveEntryBtn" style="margin-top:8px;">Guardar entrada</button>
     `);
     document.getElementById("closeModalBtn").onclick = UI.closeModal;
+    [["fDolor", "vd"], ["fHinchazon", "vh"], ["fEnergia", "ve"], ["fEstres", "ves"]].forEach(([inputId, labelId]) => {
+      document.getElementById(inputId).oninput = (ev) => {
+        document.getElementById(labelId).textContent = ev.target.value;
+      };
+    });
     let sintomas = new Set(e.sintomas || []);
     document.querySelectorAll("#fSintomas .pill").forEach((p) => {
       p.onclick = () => {
