@@ -8,7 +8,8 @@ window.APP_CHANGELOG = [
     version: "2026.12.09",
     notas: [
       "Asistente personal reescrito: ahora combina sintomas, tipo de comida, tiempo disponible y despensa a la vez, y recuerda la conversacion.",
-      "Reconocimiento de alimentos on-device (MobileNet local, bajo demanda).",
+      "Reconocimiento de alimentos on-device mejorado: modelo especializado en platos de comida (Google AIY, ~2.000 platos), bajo demanda y 100% local.",
+      "La copia de seguridad cifrada incluye ahora tambien los documentos de analiticas.",
       "Centro de almacenamiento: comprimir fotos antiguas y detectar duplicadas.",
       "Nuevo modo de privacidad estricta para el escaner de codigo de barras.",
       "Camara y galeria de 'Fotografiar mi comida' separadas en dos botones, con fecha editable y edicion de registros pasados.",

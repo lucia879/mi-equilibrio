@@ -819,12 +819,21 @@ async function exportBackup() {
       dataUrl: await getPhotoDataUrl(p.id),
     }))
   );
+  const labDocRecords = await Db.getAll("labDocs");
+  const labDocs = await Promise.all(
+    labDocRecords.map(async (d) => ({
+      id: d.id,
+      createdAt: d.createdAt,
+      dataUrl: await getLabDocumentDataUrl(d.id),
+    }))
+  );
   return {
     app: "Mi Equilibrio Crohn",
     version: DB_VERSION,
     exportadoEl: new Date().toISOString(),
     data,
     photos,
+    labDocs,
   };
 }
 
@@ -910,6 +919,18 @@ async function importBackup(payload, { merge = false } = {}) {
       });
     } catch (e) {
       console.warn("No se pudo restaurar una foto de la copia de seguridad", e);
+    }
+  }
+  // Restaura los documentos de analíticas con el mismo id, por la misma razón
+  // que las fotos (las entradas de "Citas → Analíticas" guardan ese id).
+  for (const d of payload.labDocs || []) {
+    if (!d || !d.dataUrl) continue;
+    try {
+      const { mime, buf } = CryptoEngine.dataUrlToBytes(d.dataUrl);
+      const enc = await Auth.encryptBytesRaw(buf);
+      await Db.put("labDocs", { id: d.id, mime, iv: enc.iv, data: enc.data, createdAt: d.createdAt || Date.now() });
+    } catch (e) {
+      console.warn("No se pudo restaurar un documento de analítica de la copia de seguridad", e);
     }
   }
 }

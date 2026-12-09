@@ -131,11 +131,11 @@ const ViewRegistrar = (() => {
       box.innerHTML = `
         <p class="text-sm text-muted" style="margin:4px 0;">
           <a href="#" id="activarAiLink">🔎 Activar reconocimiento de alimentos</a>
-          (opcional, descarga única de ~2MB, luego funciona sin conexión)
+          (opcional, reconoce ~2.000 platos, descarga única de ~31MB, luego funciona sin conexión)
         </p>`;
       document.getElementById("activarAiLink").onclick = async (e) => {
         e.preventDefault();
-        if (!confirm("¿Descargar el modelo de reconocimiento de alimentos (~2MB)? Se hace una sola vez; necesitas conexión a internet solo ahora. El modelo no envía ninguna foto a ningún sitio: todo el reconocimiento ocurre en tu dispositivo.")) return;
+        if (!confirm("¿Descargar el modelo de reconocimiento de alimentos (~31MB, modelo de Google especializado en platos de comida)? Se hace una sola vez; necesitas conexión a internet solo ahora. El modelo no envía ninguna foto a ningún sitio: todo el reconocimiento ocurre en tu dispositivo.")) return;
         box.innerHTML = `<p class="text-sm text-muted">Descargando modelo… 0%</p>`;
         try {
           await AiFood.downloadModel((frac) => {

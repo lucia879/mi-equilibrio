@@ -1,0 +1,42 @@
+AIY Vision Classifier food_V1 (TensorFlow Lite)
+================================================
+
+This release redistributes, UNMODIFIED, Google's "aiy/vision/classifier/food_V1" image
+classifier (TensorFlow Lite "lite-model", version 1). It is used by the Disiplin Android app
+for optional offline food photo recognition. The model is downloaded on demand; it is not
+bundled in the app.
+
+Author:   Google
+License:  Apache License, Version 2.0 (see the LICENSE file in this release)
+          The license and author are also embedded in the model's own TFLite metadata
+          ("license": "Apache-2.0", "author": "Google").
+Original: TensorFlow Hub, google/lite-model/aiy/vision/classifier/food_V1/1
+          (TensorFlow Hub has since moved to Kaggle Models; the old tfhub.dev address no
+          longer serves the file.)
+
+Provenance of this copy
+-----------------------
+The file was taken from a public mirror that has served the same bytes since 2021:
+  https://github.com/SilviaSantano/Recognize-Food-With-TensorFlow-Lite
+  commit a761be2a19d834e00ecabf6b28fe62bc82d13c97,
+  path app/src/main/ml/lite-model_aiy_vision_classifier_food_V1_1.tflite
+
+  size            21,151,551 bytes
+  git blob SHA-1  4566976bc5a919e1936aa8717823a116f199f84f
+  SHA-256         03dd6d9129501f97be00775d9e17b5d9ad13be730149352adb8f4ca953b7a650
+
+No changes were made to the file: the bytes, the embedded metadata and the label map inside
+it are exactly as published by Google.
+
+Model summary (from the embedded metadata)
+------------------------------------------
+"Fine grained classification model for recognizing food dishes."
+Input: 224 x 224 RGB image, values in [0.0, 255.0]. About 2,000 food classes; the label map
+is embedded in the model's metadata.
+
+Note on the actual input size: the metadata text above (copied verbatim from Google's own
+description string) says 224x224, but the model's real input tensor, inspected directly with
+Python/TensorFlow Lite, is 192x192 RGB uint8 (scale 0.0078125, zero_point 128). The 224x224
+figure appears to be a stale copy-paste from a different, similarly-named model and does not
+match this file's actual tensor shape. This app uses 192x192, which was verified to produce
+correct results (see js/ai-food.js and LIMITACIONES.md).

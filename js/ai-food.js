@@ -1,147 +1,182 @@
 // Reconocimiento de alimentos por foto, 100% en el dispositivo: ningún
 // servidor propio ni de terceros recibe la foto ni el resultado. Solo
-// sugiere una etiqueta genérica (p. ej. "pizza") para rellenar más rápido
-// el campo "Nombre del plato" de "Fotografiar mi comida"; nunca cantidad ni
+// sugiere una etiqueta (p. ej. "Paella") para rellenar más rápido el campo
+// "Nombre del plato" de "Fotografiar mi comida"; nunca cantidad ni
 // calorías, y siempre editable a mano.
 //
-// Modelo: MobileNet v1 (alpha 0.25, 224x224), publicado por Google/
-// TensorFlow (licencia Apache 2.0), entrenado sobre ImageNet-1000 (NO es un
-// modelo específico de platos cocinados tipo Food-101: reconoce objetos y
-// alimentos genéricos, así que para comida casera elaborada puede fallar o
-// dar una etiqueta aproximada — es una sugerencia, no un hecho).
+// Modelo: "aiy/vision/classifier/food_V1" de Google (TensorFlow Lite,
+// cuantizado uint8, MobileNet V1, entrada 192x192, ~2.023 platos de
+// comida + una clase de fondo), licencia Apache 2.0. Redistribuido sin
+// modificar (ver models/LICENSE-aiy-food-v1.txt y
+// models/NOTICE-aiy-food-v1.txt, con el hash de integridad). Comparado en
+// esta revisión contra el modelo anterior (MobileNet genérico de
+// ImageNet, sin clases de comida específicas): en platos caseros reales
+// de prueba, el anterior devolvía con frecuencia objetos sin relación
+// ("escudo", "reloj de pared") mientras este reconoce el plato correcto o
+// al menos otro plato de la misma familia. Limitación documentada por el
+// propio autor: el dataset está sesgado hacia comida norteamericana y
+// asume una foto con el plato bien encuadrado; 22 de las 2023 etiquetas
+// no tienen nombre resuelto en el archivo original y se muestran como
+// "Plato no identificado".
 //
-// La DESCARGA del modelo (~2 MB) es bajo demanda: nunca automática, solo
-// cuando el usuario pulsa "Activar" de forma explícita. Una vez descargado,
-// se cifra (mismo esquema AES-GCM que el resto de la app) y se guarda en el
+// La DESCARGA del modelo (~31 MB: ~20 MB el modelo + ~11 MB el motor de
+// inferencia LiteRT.js) es bajo demanda: nunca automática, solo cuando el
+// usuario pulsa "Activar" de forma explícita. Una vez descargada, se
+// cifra (mismo esquema AES-GCM que el resto de la app) y se guarda en el
 // almacén IndexedDB "models"; en usos posteriores se carga desde ahí, sin
-// red. El motor TensorFlow.js (js/vendor/tfjs.min.js) y la lista de
-// etiquetas (js/vendor/mobilenet-labels.js) están vendorizados localmente
-// (no se cargan desde ningún CDN): se inyectan bajo demanda la primera vez
-// que hace falta, para no afectar a quien no use esta función opcional.
+// red. El motor LiteRT.js (js/vendor/litert/) y las etiquetas
+// (js/vendor/food-v2-labels.js) están vendorizados localmente (no se
+// cargan desde ningún CDN): se inyectan bajo demanda la primera vez que
+// hace falta, para no afectar a quien no use esta función opcional.
 const AiFood = (() => {
-  const MODEL_ID = "food-reco-v1";
-  const MODEL_BASE_URL = "https://storage.googleapis.com/tfjs-models/tfjs/mobilenet_v1_0.25_224/";
-  const MODEL_JSON_URL = MODEL_BASE_URL + "model.json";
+  const MODEL_ID = "food-reco-v2-aiy";
+  const OLD_MODEL_IDS = ["food-reco-v1"]; // modelo anterior (MobileNet genérico): se borra si quedaba descargado
+  const MODEL_URL = "models/aiy-food-v1.tflite";
+  const LITERT_JS_URL = "./vendor/litert/litertjs-core.js"; // relativo a este propio archivo (js/ai-food.js), no a la página
+  const LITERT_WASM_URL = "js/vendor/litert/litert_wasm_internal.js";
+  const INPUT_SIZE = 192;
+  // Parámetros de cuantización fijos de este modelo exacto (ver NOTICE-aiy-food-v1.txt):
+  // entrada uint8 con escala 0.0078125 y punto cero 128 (mapea a app. [-1,1]);
+  // salida (softmax) uint8 con escala 0.00390625 y punto cero 0 (mapea a [0,1]).
+  const OUTPUT_SCALE = 0.00390625;
 
-  let cachedModel = null;
-  let tfjsLoadPromise = null;
+  let litertModule = null;
+  let litertReadyPromise = null;
+  let cachedCompiledModel = null;
   let labelsLoadPromise = null;
 
-  function loadScriptOnce(src) {
-    return new Promise((resolve, reject) => {
-      const s = document.createElement("script");
-      s.src = src;
-      s.onload = () => resolve();
-      s.onerror = () => reject(new Error(`No se pudo cargar ${src}.`));
-      document.head.appendChild(s);
-    });
-  }
-
-  function ensureTfjs() {
-    if (window.tf) return Promise.resolve();
-    if (!tfjsLoadPromise) tfjsLoadPromise = loadScriptOnce("js/vendor/tfjs.min.js");
-    return tfjsLoadPromise;
-  }
-
   function ensureLabels() {
-    if (window.MOBILENET_LABELS) return Promise.resolve();
-    if (!labelsLoadPromise) labelsLoadPromise = loadScriptOnce("js/vendor/mobilenet-labels.js");
+    if (window.FOOD_V2_LABELS) return Promise.resolve();
+    if (!labelsLoadPromise) {
+      labelsLoadPromise = new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = "js/vendor/food-v2-labels.js";
+        s.onload = () => resolve();
+        s.onerror = () => reject(new Error("No se pudieron cargar las etiquetas del modelo."));
+        document.head.appendChild(s);
+      });
+    }
     return labelsLoadPromise;
   }
 
-  function concatBuffers(buffers) {
-    const total = buffers.reduce((n, b) => n + b.byteLength, 0);
-    const out = new Uint8Array(total);
-    let offset = 0;
-    for (const b of buffers) {
-      out.set(new Uint8Array(b), offset);
-      offset += b.byteLength;
+  async function ensureLiteRt() {
+    if (litertModule) return litertModule;
+    if (!litertReadyPromise) {
+      litertReadyPromise = (async () => {
+        const mod = await import(LITERT_JS_URL);
+        await mod.loadLiteRt(LITERT_WASM_URL);
+        litertModule = mod;
+        return mod;
+      })();
     }
-    return out.buffer;
+    return litertReadyPromise;
   }
 
   async function isModelDownloaded() {
+    await migrateOldModel();
     const rec = await Db.get("models", MODEL_ID);
     return !!rec;
   }
 
-  // Descarga el modelo público (bajo demanda, nunca automática: la
-  // confirmación con el usuario la hace quien llama a esta función),
-  // calcula su huella de integridad y lo guarda cifrado. onProgress(0..1)
-  // es opcional, para mostrar una barra de progreso.
+  async function migrateOldModel() {
+    for (const id of OLD_MODEL_IDS) {
+      const old = await Db.get("models", id);
+      if (old) await Db.delete("models", id);
+    }
+  }
+
+  // Descarga el modelo (bajo demanda, nunca automática: la confirmación
+  // con el usuario la hace quien llama a esta función), calcula su huella
+  // de integridad y lo guarda cifrado. onProgress(0..1) es opcional.
   async function downloadModel(onProgress) {
     if (!navigator.onLine) throw new Error("Necesitas conexión a internet para activar esto la primera vez (solo esta vez; luego funciona sin conexión).");
-    const res = await fetch(MODEL_JSON_URL);
+    await migrateOldModel();
+    const res = await fetch(MODEL_URL);
     if (!res.ok) throw new Error("No se pudo descargar el modelo (inténtalo con mejor conexión).");
-    const modelJson = await res.json();
-    const manifest = modelJson.weightsManifest || [];
-    const totalSteps = manifest.reduce((n, g) => n + g.paths.length, 0) + 1;
-    let done = 1;
-    if (onProgress) onProgress(done / totalSteps);
-
-    let weightSpecs = [];
-    const buffers = [];
-    for (const group of manifest) {
-      weightSpecs = weightSpecs.concat(group.weights);
-      for (const path of group.paths) {
-        const shardRes = await fetch(MODEL_BASE_URL + path);
-        if (!shardRes.ok) throw new Error("Descarga incompleta del modelo; inténtalo de nuevo.");
-        buffers.push(await shardRes.arrayBuffer());
-        done++;
-        if (onProgress) onProgress(done / totalSteps);
-      }
+    const total = Number(res.headers.get("Content-Length")) || 0;
+    const reader = res.body.getReader();
+    const chunks = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.byteLength;
+      if (onProgress && total) onProgress(received / total);
     }
-    const weightData = concatBuffers(buffers);
-    const hash = await CryptoEngine.sha256Hex(weightData);
-    const payload = {
-      modelTopology: modelJson.modelTopology,
-      weightSpecs,
-      weightDataB64: CryptoEngine.bufToB64(weightData),
-    };
-    const enc = await Auth.encryptRecord(payload);
+    const modelBytes = concatChunks(chunks, received);
+    const hash = await CryptoEngine.sha256Hex(modelBytes.buffer);
+    const enc = await Auth.encryptBytesRaw(modelBytes.buffer);
     await Db.put("models", {
       id: MODEL_ID,
-      label: "Clasificador genérico de alimentos (MobileNet, local)",
-      sizeBytes: weightData.byteLength,
+      label: "Clasificador de platos de comida (Google AIY, local)",
+      sizeBytes: modelBytes.byteLength,
       hash,
       downloadedAt: Date.now(),
       iv: enc.iv,
       data: enc.data,
     });
-    cachedModel = null;
+    cachedCompiledModel = null;
+  }
+
+  function concatChunks(chunks, total) {
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const c of chunks) {
+      out.set(c, offset);
+      offset += c.byteLength;
+    }
+    return out;
   }
 
   async function loadModel() {
-    if (cachedModel) return cachedModel;
+    if (cachedCompiledModel) return cachedCompiledModel;
     const rec = await Db.get("models", MODEL_ID);
     if (!rec) throw new Error("El reconocimiento de alimentos no está activado todavía.");
-    const payload = await Auth.decryptRecord(rec.iv, rec.data);
-    const weightData = CryptoEngine.b64ToBuf(payload.weightDataB64);
-    const hash = await CryptoEngine.sha256Hex(weightData);
+    const buf = await Auth.decryptBytesRaw(rec.iv, rec.data);
+    const bytes = new Uint8Array(buf);
+    const hash = await CryptoEngine.sha256Hex(buf);
     if (hash !== rec.hash) throw new Error("El modelo guardado parece dañado; desactívalo y actívalo de nuevo.");
-    await ensureTfjs();
     await ensureLabels();
-    cachedModel = await tf.loadLayersModel(tf.io.fromMemory(payload.modelTopology, payload.weightSpecs, weightData));
-    return cachedModel;
+    const mod = await ensureLiteRt();
+    cachedCompiledModel = await mod.loadAndCompile(bytes, { accelerator: "wasm" });
+    return cachedCompiledModel;
   }
 
-  function runInference(model, imgEl) {
-    return tf.tidy(() => {
-      const input = tf.browser
-        .fromPixels(imgEl)
-        .resizeBilinear([224, 224])
-        .toFloat()
-        .sub(127.5)
-        .div(127.5)
-        .expandDims(0);
-      const output = model.predict(input);
-      const scores = Array.from(output.dataSync());
-      return scores
-        .map((score, i) => ({ score, i }))
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 3)
-        .map(({ score, i }) => ({ label: (window.MOBILENET_LABELS && MOBILENET_LABELS[i]) || `clase ${i}`, score }));
-    });
+  function imageToInputTensor(mod, imgEl) {
+    const canvas = document.createElement("canvas");
+    canvas.width = INPUT_SIZE;
+    canvas.height = INPUT_SIZE;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(imgEl, 0, 0, INPUT_SIZE, INPUT_SIZE);
+    const { data } = ctx.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE); // RGBA
+    const rgb = new Uint8Array(INPUT_SIZE * INPUT_SIZE * 3);
+    for (let i = 0, j = 0; i < data.length; i += 4, j += 3) {
+      rgb[j] = data[i];
+      rgb[j + 1] = data[i + 1];
+      rgb[j + 2] = data[i + 2];
+    }
+    return new mod.Tensor(rgb, [1, INPUT_SIZE, INPUT_SIZE, 3], "uint8");
+  }
+
+  async function runInference(mod, model, imgEl) {
+    const input = imageToInputTensor(mod, imgEl);
+    let outputs;
+    try {
+      outputs = await model.run(input);
+    } finally {
+      input.delete();
+    }
+    const output = Array.isArray(outputs) ? outputs[0] : outputs;
+    const raw = await output.data();
+    output.delete();
+    const labels = window.FOOD_V2_LABELS || [];
+    const scored = Array.from(raw, (v, i) => ({ i, score: v * OUTPUT_SCALE }));
+    scored.sort((a, b) => b.score - a.score);
+    return scored
+      .filter((s) => s.i !== 0) // clase 0 = fondo/sin plato, no es una sugerencia útil
+      .slice(0, 3)
+      .map(({ i, score }) => ({ label: labels[i] || `plato ${i}`, score }));
   }
 
   function withTimeout(promise, ms) {
@@ -154,10 +189,11 @@ const AiFood = (() => {
   // Devuelve hasta 3 sugerencias {label, score} o null si algo falla/tarda
   // demasiado (sin romper el formulario manual, que sigue funcionando
   // igual). imgEl debe ser un <img> ya cargado (naturalWidth/Height > 0).
-  async function predict(imgEl, { timeoutMs = 6000 } = {}) {
+  async function predict(imgEl, { timeoutMs = 10000 } = {}) {
     try {
       const model = await withTimeout(loadModel(), timeoutMs);
-      return await withTimeout(Promise.resolve(runInference(model, imgEl)), timeoutMs);
+      const mod = await ensureLiteRt();
+      return await withTimeout(runInference(mod, model, imgEl), timeoutMs);
     } catch (e) {
       console.warn("Reconocimiento de alimentos no disponible:", e.message);
       return null;
@@ -166,7 +202,8 @@ const AiFood = (() => {
 
   async function deleteModel() {
     await Db.delete("models", MODEL_ID);
-    cachedModel = null;
+    await migrateOldModel();
+    cachedCompiledModel = null;
   }
 
   return { isModelDownloaded, downloadModel, predict, deleteModel };

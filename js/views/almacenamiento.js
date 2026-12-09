@@ -127,9 +127,9 @@ const ViewAlmacenamiento = (() => {
     if (!box) return;
     const activado = await AiFood.isModelDownloaded();
     if (!activado) {
-      box.innerHTML = `<button class="btn secondary" id="aiActivarBtn">🔎 Activar (descarga ~2MB, una sola vez)</button>`;
+      box.innerHTML = `<button class="btn secondary" id="aiActivarBtn">🔎 Activar (reconoce ~2.000 platos, descarga ~31MB, una sola vez)</button>`;
       document.getElementById("aiActivarBtn").onclick = async () => {
-        if (!confirm("¿Descargar el modelo de reconocimiento de alimentos (~2MB)? Necesitas conexión a internet solo ahora; no se envía ninguna foto a ningún sitio.")) return;
+        if (!confirm("¿Descargar el modelo de reconocimiento de alimentos (~31MB, modelo de Google especializado en platos de comida)? Necesitas conexión a internet solo ahora; no se envía ninguna foto a ningún sitio.")) return;
         box.innerHTML = `<p class="text-sm text-muted">Descargando… 0%</p>`;
         try {
           await AiFood.downloadModel((frac) => { box.innerHTML = `<p class="text-sm text-muted">Descargando… ${Math.round(frac * 100)}%</p>`; });

@@ -1,0 +1,25 @@
+LiteRT.js (@litertjs/core and @litertjs/wasm-utils)
+====================================================
+
+This directory redistributes, UNMODIFIED except for two import-path fixes needed to run
+from a plain static file server (see below), Google's LiteRT.js runtime, used to run the
+food-recognition TensorFlow Lite model fully on-device, in the browser, without any
+Node.js build step or CDN dependency.
+
+Author:   Google
+License:  Apache License, Version 2.0 (same as the model in ../../../models/)
+Packages: @litertjs/core 2.6.0, @litertjs/wasm-utils 2.6.0 (from the npm registry)
+Files:
+  litertjs-core.js          = @litertjs/core's dist/index.js
+  wasm-utils.js              = @litertjs/wasm-utils's dist/index.js
+  litert_wasm_internal.js/.wasm = the non-threaded WASM runtime variant bundled with
+                                   @litertjs/core (chosen over the threaded variant because
+                                   GitHub Pages cannot send the COOP/COEP headers that
+                                   variant requires, and over the "compat" variant because
+                                   it targets older browsers this app does not need to
+                                   support)
+
+Changes made (import paths only, no logic changed):
+  - litertjs-core.js: the bare import "@litertjs/wasm-utils" was rewritten to the relative
+    "./wasm-utils.js", since browsers cannot resolve bare npm-style specifiers without a
+    build step or import map.
