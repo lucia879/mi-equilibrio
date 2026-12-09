@@ -37,9 +37,21 @@ const ViewRegistrar = (() => {
       <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
       <h2>Fotografiar mi comida</h2>
       <p class="text-sm text-muted">Registro manual con foto. El reconocimiento de alimentos es opcional, corre en tu propio dispositivo (nunca se envía la foto a ningún sitio) y solo sugiere un nombre aproximado: revísalo y corrígelo siempre.</p>
-      <div class="field"><label>Foto (cámara o galería)</label><input type="file" id="fFoto" accept="image/*" capture="environment" /></div>
+      <div class="field"><label>Foto</label>
+        <div class="row" style="gap:8px;">
+          <button type="button" class="btn secondary small" id="takePhotoBtn">📷 Tomar foto</button>
+          <button type="button" class="btn secondary small" id="pickGalleryBtn">🖼️ Elegir de la galería</button>
+        </div>
+        <input type="file" id="fFotoCamera" accept="image/*" capture="environment" style="display:none;" />
+        <input type="file" id="fFotoGallery" accept="image/*" style="display:none;" />
+        <label class="row" style="align-items:center; gap:6px; margin-top:6px;">
+          <input type="checkbox" id="fCalidadAlta" />
+          <span class="text-sm text-muted">Guardar en mayor calidad (ocupa más espacio; por defecto se guarda una miniatura ligera)</span>
+        </label>
+      </div>
       <div id="fotoPreview"></div>
       <div id="aiBox"></div>
+      <div class="field"><label>Fecha de esta comida</label><input type="date" id="fFecha" value="${Store.todayISO()}" max="${Store.todayISO()}" /></div>
       <div class="field"><label>¿Qué comida es?</label>
         <select id="fSlot">
           <option value="desayuno">Desayuno</option><option value="media_manana">Media mañana</option>
@@ -54,26 +66,59 @@ const ViewRegistrar = (() => {
     `);
     document.getElementById("closeModalBtn").onclick = UI.closeModal;
     let fotoDataUrl = null;
-    document.getElementById("fFoto").onchange = async (e) => {
-      const file = e.target.files[0];
+    document.getElementById("takePhotoBtn").onclick = () => document.getElementById("fFotoCamera").click();
+    document.getElementById("pickGalleryBtn").onclick = () => document.getElementById("fFotoGallery").click();
+    let fotoFile = null;
+    async function handleFotoFile(file) {
       if (!file) return;
+      fotoFile = file;
       document.getElementById("fotoPreview").innerHTML = `<p class="text-sm text-muted">Comprimiendo foto…</p>`;
       document.getElementById("aiBox").innerHTML = "";
-      fotoDataUrl = await UI.fileToThumbnail(file);
-      document.getElementById("fotoPreview").innerHTML = `<img src="${fotoDataUrl}" style="width:100%; border-radius:12px; margin:8px 0;" />`;
+      await regenerarFoto();
       renderAiBox(fotoDataUrl);
+    }
+    async function regenerarFoto() {
+      if (!fotoFile) return;
+      const altaCalidad = document.getElementById("fCalidadAlta").checked;
+      fotoDataUrl = altaCalidad
+        ? await UI.fileToThumbnail(fotoFile, { targetMaxBytes: 220 * 1024, startDim: 1080, minDim: 480 })
+        : await UI.fileToThumbnail(fotoFile);
+      renderPreview();
+    }
+    document.getElementById("fCalidadAlta").onchange = async () => {
+      if (!fotoFile) return;
+      document.getElementById("fotoPreview").innerHTML = `<p class="text-sm text-muted">Reprocesando foto…</p>`;
+      await regenerarFoto();
     };
+    function renderPreview() {
+      document.getElementById("fotoPreview").innerHTML = fotoDataUrl
+        ? `<img src="${fotoDataUrl}" style="width:100%; border-radius:12px; margin:8px 0;" />
+           <button type="button" class="btn ghost small" id="quitarFotoBtn">✕ Quitar foto</button>`
+        : "";
+      const quitarBtn = document.getElementById("quitarFotoBtn");
+      if (quitarBtn) quitarBtn.onclick = () => {
+        fotoDataUrl = null;
+        fotoFile = null;
+        document.getElementById("fFotoCamera").value = "";
+        document.getElementById("fFotoGallery").value = "";
+        document.getElementById("aiBox").innerHTML = "";
+        renderPreview();
+      };
+    }
+    document.getElementById("fFotoCamera").onchange = (e) => handleFotoFile(e.target.files[0]);
+    document.getElementById("fFotoGallery").onchange = (e) => handleFotoFile(e.target.files[0]);
     document.getElementById("saveMealBtn").onclick = async (ev) => {
       const nombre = document.getElementById("fNombre").value || "Comida sin nombre";
       const ingredientes = document.getElementById("fIngredientes").value;
       const coccion = document.getElementById("fCoccion").value;
       const slot = document.getElementById("fSlot").value;
+      const fecha = document.getElementById("fFecha").value || Store.todayISO();
       ev.target.disabled = true;
-      const fotoId = fotoDataUrl ? await Store.savePhoto(fotoDataUrl, { nombre }) : null;
-      const meal = Store.addDailyMeal({ slot, nombre, estado: "registrada", fotoId, hora: new Date().toTimeString().slice(0, 5) });
-      Store.addDiaryEntry({ comidas: `${nombre}. ${ingredientes} ${coccion ? "(" + coccion + ")" : ""}`.trim(), fotoId, mealId: meal.id });
+      const fotoId = fotoDataUrl ? await Store.savePhoto(fotoDataUrl, { nombre, dateISO: fecha }) : null;
+      const meal = Store.addDailyMeal({ slot, nombre, estado: "registrada", fotoId, hora: new Date().toTimeString().slice(0, 5) }, fecha);
+      Store.addDiaryEntry({ fecha, comidas: `${nombre}. ${ingredientes} ${coccion ? "(" + coccion + ")" : ""}`.trim(), fotoId, mealId: meal.id });
       UI.closeModal();
-      UI.showToast("Comida registrada");
+      UI.showToast(fecha === Store.todayISO() ? "Comida registrada" : `Comida registrada el ${fecha}`);
       if (Router.getCurrentTab() === "dia") Router.render();
     };
   }

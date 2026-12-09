@@ -175,6 +175,14 @@ async function deletePhoto(id) {
   await Db.delete("photos", id);
 }
 
+// Cambia solo los metadatos de una foto (nombre, fecha), sin tocar la
+// imagen cifrada en sí. Usado al editar un registro pasado.
+async function updatePhotoMeta(id, patch) {
+  const rec = await Db.get("photos", id);
+  if (!rec) return;
+  await Db.put("photos", { ...rec, ...patch });
+}
+
 // Recomprime en el sitio las fotos guardadas por encima del tamaño objetivo
 // actual (por ejemplo, de una versión anterior de la app). Conserva el
 // mismo id, fecha y nombre; solo sustituye los bytes de la imagen.
@@ -467,6 +475,18 @@ function updateDailyMeal(id, patch, dateISO = todayISO()) {
   const list = getDailyMeals(dateISO).map((m) => (m.id === id ? { ...m, ...patch } : m));
   saveDailyMeals(list, dateISO);
   return list;
+}
+// Mueve una comida de un día a otro (al editar la fecha de un registro
+// pasado), aplicando además cualquier otro cambio a la vez.
+function moveDailyMeal(id, fromDateISO, toDateISO, patch = {}) {
+  if (fromDateISO === toDateISO) return updateDailyMeal(id, patch, fromDateISO);
+  const fromList = getDailyMeals(fromDateISO);
+  const item = fromList.find((m) => m.id === id);
+  if (!item) return;
+  saveDailyMeals(fromList.filter((m) => m.id !== id), fromDateISO);
+  const toList = getDailyMeals(toDateISO);
+  toList.push({ ...item, ...patch });
+  saveDailyMeals(toList, toDateISO);
 }
 function addDailyMeal(meal, dateISO = todayISO()) {
   const list = getDailyMeals(dateISO);
@@ -886,6 +906,7 @@ window.Store = {
   getDailyMeals,
   saveDailyMeals,
   updateDailyMeal,
+  moveDailyMeal,
   addDailyMeal,
   getMealFeedback,
   addMealFeedback,
@@ -944,6 +965,7 @@ window.Store = {
   savePhoto,
   getPhotoDataUrl,
   deletePhoto,
+  updatePhotoMeta,
   getPhotoGallery,
   recompressOldPhotos,
   findDuplicatePhotos,

@@ -59,15 +59,53 @@ const ViewGaleria = (() => {
       <h2>${UI.escapeHtml(meta.nombre || "Comida")}</h2>
       <p class="text-sm text-muted">${UI.escapeHtml(meta.dateISO || "")}</p>
       <img data-photo-id="${meta.id}" style="width:100%; border-radius:14px; margin:10px 0;" />
-      <button class="btn danger" id="delPhotoBtn">🗑️ Borrar esta foto</button>
+      <div class="row" style="gap:8px;">
+        <button class="btn secondary" id="editMealBtn">✏️ Editar registro</button>
+        <button class="btn danger" id="delPhotoBtn">🗑️ Borrar esta foto</button>
+      </div>
     `);
     document.getElementById("closeModalBtn").onclick = UI.closeModal;
+    document.getElementById("editMealBtn").onclick = () => openEditMeal(meta);
     document.getElementById("delPhotoBtn").onclick = async () => {
       if (!confirm("¿Borrar esta foto? Las comidas que la usaban dejarán de mostrarla.")) return;
       await Store.deletePhoto(meta.id);
       if (window.Photos) Photos.clearCache();
       UI.closeModal();
       UI.showToast("Foto borrada");
+      loadGallery();
+    };
+  }
+
+  function findLinkedRecords(meta) {
+    const meals = Store.getDailyMeals(meta.dateISO);
+    const meal = meals.find((m) => m.fotoId === meta.id) || null;
+    const diaryEntry = Store.getDiaryEntries().find((e) => e.fotoId === meta.id) || null;
+    return { meal, diaryEntry };
+  }
+
+  function openEditMeal(meta) {
+    const { meal, diaryEntry } = findLinkedRecords(meta);
+    const nombreActual = meta.nombre || (meal && meal.nombre) || "";
+    const comidasTexto = diaryEntry ? diaryEntry.comidas || "" : "";
+    UI.openModal(`
+      <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
+      <h2>✏️ Editar registro</h2>
+      <div class="field"><label>Fecha</label><input type="date" id="eFecha" value="${meta.dateISO || Store.todayISO()}" max="${Store.todayISO()}" /></div>
+      <div class="field"><label>Nombre del plato</label><input type="text" id="eNombre" value="${UI.escapeHtml(nombreActual)}" /></div>
+      <div class="field"><label>Ingredientes, cantidades, cocción...</label><textarea id="eComidas">${UI.escapeHtml(comidasTexto)}</textarea></div>
+      <p class="text-sm text-muted">La foto no se puede sustituir desde aquí: bórrala y registra la comida de nuevo con la foto correcta si lo necesitas.</p>
+      <button class="btn" id="saveEditBtn" style="margin-top:8px;">Guardar cambios</button>
+    `);
+    document.getElementById("closeModalBtn").onclick = UI.closeModal;
+    document.getElementById("saveEditBtn").onclick = () => {
+      const nuevaFecha = document.getElementById("eFecha").value || meta.dateISO;
+      const nuevoNombre = document.getElementById("eNombre").value || nombreActual;
+      const nuevasComidas = document.getElementById("eComidas").value;
+      Store.updatePhotoMeta(meta.id, { nombre: nuevoNombre, dateISO: nuevaFecha });
+      if (meal) Store.moveDailyMeal(meal.id, meta.dateISO, nuevaFecha, { nombre: nuevoNombre });
+      if (diaryEntry) Store.updateDiaryEntry(diaryEntry.id, { comidas: nuevasComidas, fecha: nuevaFecha });
+      UI.closeModal();
+      UI.showToast("Registro actualizado");
       loadGallery();
     };
   }
