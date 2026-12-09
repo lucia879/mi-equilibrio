@@ -36,9 +36,10 @@ const ViewRegistrar = (() => {
     UI.openModal(`
       <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
       <h2>Fotografiar mi comida</h2>
-      <p class="text-sm text-muted">Registro manual con foto: añade los ingredientes a mano (sin análisis automático por IA).</p>
+      <p class="text-sm text-muted">Registro manual con foto. El reconocimiento de alimentos es opcional, corre en tu propio dispositivo (nunca se envía la foto a ningún sitio) y solo sugiere un nombre aproximado: revísalo y corrígelo siempre.</p>
       <div class="field"><label>Foto (cámara o galería)</label><input type="file" id="fFoto" accept="image/*" capture="environment" /></div>
       <div id="fotoPreview"></div>
+      <div id="aiBox"></div>
       <div class="field"><label>¿Qué comida es?</label>
         <select id="fSlot">
           <option value="desayuno">Desayuno</option><option value="media_manana">Media mañana</option>
@@ -57,8 +58,10 @@ const ViewRegistrar = (() => {
       const file = e.target.files[0];
       if (!file) return;
       document.getElementById("fotoPreview").innerHTML = `<p class="text-sm text-muted">Comprimiendo foto…</p>`;
+      document.getElementById("aiBox").innerHTML = "";
       fotoDataUrl = await UI.fileToThumbnail(file);
       document.getElementById("fotoPreview").innerHTML = `<img src="${fotoDataUrl}" style="width:100%; border-radius:12px; margin:8px 0;" />`;
+      renderAiBox(fotoDataUrl);
     };
     document.getElementById("saveMealBtn").onclick = async (ev) => {
       const nombre = document.getElementById("fNombre").value || "Comida sin nombre";
@@ -73,6 +76,55 @@ const ViewRegistrar = (() => {
       UI.showToast("Comida registrada");
       if (Router.getCurrentTab() === "dia") Router.render();
     };
+  }
+
+  async function renderAiBox(fotoDataUrl) {
+    const box = document.getElementById("aiBox");
+    if (!box) return;
+    const activado = await AiFood.isModelDownloaded();
+    if (!activado) {
+      box.innerHTML = `
+        <p class="text-sm text-muted" style="margin:4px 0;">
+          <a href="#" id="activarAiLink">🔎 Activar reconocimiento de alimentos</a>
+          (opcional, descarga única de ~2MB, luego funciona sin conexión)
+        </p>`;
+      document.getElementById("activarAiLink").onclick = async (e) => {
+        e.preventDefault();
+        if (!confirm("¿Descargar el modelo de reconocimiento de alimentos (~2MB)? Se hace una sola vez; necesitas conexión a internet solo ahora. El modelo no envía ninguna foto a ningún sitio: todo el reconocimiento ocurre en tu dispositivo.")) return;
+        box.innerHTML = `<p class="text-sm text-muted">Descargando modelo… 0%</p>`;
+        try {
+          await AiFood.downloadModel((frac) => {
+            box.innerHTML = `<p class="text-sm text-muted">Descargando modelo… ${Math.round(frac * 100)}%</p>`;
+          });
+          UI.showToast("Reconocimiento de alimentos activado");
+          renderAiBox(fotoDataUrl);
+        } catch (err) {
+          box.innerHTML = `<p class="text-sm text-muted">No se pudo activar (${err.message}).</p>`;
+        }
+      };
+      return;
+    }
+    box.innerHTML = `<p class="text-sm text-muted">Analizando foto…</p>`;
+    const img = new Image();
+    img.onload = async () => {
+      const top = await AiFood.predict(img);
+      if (!top || !top.length) {
+        box.innerHTML = "";
+        return;
+      }
+      box.innerHTML = `
+        <p class="text-sm text-muted" style="margin:4px 0 2px;">¿Es esto? (sugerencia automática, revisa y corrige)</p>
+        <div class="col" style="flex-direction:row; flex-wrap:wrap; gap:6px;">
+          ${top.map((t, i) => `<button type="button" class="btn ghost small ai-sugg" data-i="${i}">${t.label.split(",")[0]}</button>`).join("")}
+        </div>`;
+      box.querySelectorAll(".ai-sugg").forEach((btn) => {
+        btn.onclick = () => {
+          document.getElementById("fNombre").value = top[Number(btn.dataset.i)].label.split(",")[0];
+        };
+      });
+    };
+    img.onerror = () => { box.innerHTML = ""; };
+    img.src = fotoDataUrl;
   }
 
   function openDeposicionRapida() {

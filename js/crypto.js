@@ -99,6 +99,13 @@ const CryptoEngine = (() => {
     return `data:${mime};base64,${bufToB64(buf)}`;
   }
 
+  // Hash de integridad (no es un secreto, solo verifica que el modelo de IA
+  // descargado no esté corrupto al recargarlo desde el almacén cifrado).
+  async function sha256Hex(buf) {
+    const hashBuf = await subtle.digest("SHA-256", buf);
+    return Array.from(new Uint8Array(hashBuf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
   return {
     randomBytes,
     bufToB64,
@@ -114,6 +121,7 @@ const CryptoEngine = (() => {
     decryptJSON,
     dataUrlToBytes,
     bytesToDataUrl,
+    sha256Hex,
   };
 })();
 

@@ -29,6 +29,11 @@ const ViewAlmacenamiento = (() => {
         <div id="limiteMsg" class="text-sm"></div>
       </div>
       <div class="card">
+        <h3>Reconocimiento de alimentos (IA local)</h3>
+        <p class="text-sm text-muted">Sugiere un nombre aproximado al fotografiar una comida. Corre siempre en tu dispositivo: ninguna foto sale de él. No es específico de platos cocinados (modelo genérico MobileNet): trátalo como una sugerencia a revisar, nunca como un hecho.</p>
+        <div id="aiModelBox">Comprobando...</div>
+      </div>
+      <div class="card">
         <h3>Liberar espacio</h3>
         <div class="col">
           <button class="btn secondary" id="clearCacheBtn">🧹 Vaciar caché de productos escaneados (código de barras)</button>
@@ -42,12 +47,47 @@ const ViewAlmacenamiento = (() => {
     `;
     document.getElementById("backToPerfil").onclick = () => Router.navigate("perfil");
     renderBreakdown();
+    renderAiModelBox();
     wireLimit();
     document.getElementById("fotosDia").oninput = () => renderBreakdown(); // recalcula proyección sin repetir la medición
     document.getElementById("clearCacheBtn").onclick = () => {
       Store.clearScannedProductsCache();
       UI.showToast("Caché de productos escaneados vaciada");
       lastBreakdown = null;
+      renderBreakdown();
+    };
+  }
+
+  async function renderAiModelBox() {
+    const box = document.getElementById("aiModelBox");
+    if (!box) return;
+    const activado = await AiFood.isModelDownloaded();
+    if (!activado) {
+      box.innerHTML = `<button class="btn secondary" id="aiActivarBtn">🔎 Activar (descarga ~2MB, una sola vez)</button>`;
+      document.getElementById("aiActivarBtn").onclick = async () => {
+        if (!confirm("¿Descargar el modelo de reconocimiento de alimentos (~2MB)? Necesitas conexión a internet solo ahora; no se envía ninguna foto a ningún sitio.")) return;
+        box.innerHTML = `<p class="text-sm text-muted">Descargando… 0%</p>`;
+        try {
+          await AiFood.downloadModel((frac) => { box.innerHTML = `<p class="text-sm text-muted">Descargando… ${Math.round(frac * 100)}%</p>`; });
+          UI.showToast("Reconocimiento de alimentos activado");
+          lastBreakdown = null;
+          renderAiModelBox();
+          renderBreakdown();
+        } catch (err) {
+          box.innerHTML = `<p class="text-sm text-muted">No se pudo activar (${err.message}).</p>`;
+        }
+      };
+      return;
+    }
+    box.innerHTML = `
+      <p class="text-sm" style="color: var(--success, #2e8b57);">✓ Activado</p>
+      <button class="btn ghost small" id="aiBorrarBtn">Desactivar y borrar el modelo</button>`;
+    document.getElementById("aiBorrarBtn").onclick = async () => {
+      if (!confirm("¿Borrar el modelo de reconocimiento de alimentos? Podrás volver a activarlo cuando quieras.")) return;
+      await AiFood.deleteModel();
+      UI.showToast("Modelo de IA borrado");
+      lastBreakdown = null;
+      renderAiModelBox();
       renderBreakdown();
     };
   }
