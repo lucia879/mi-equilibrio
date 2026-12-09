@@ -824,6 +824,7 @@ async function downloadEncryptedBackup(password) {
   };
   const blob = new Blob([JSON.stringify(fileObj)], { type: "application/json" });
   triggerDownload(blob, `mi-equilibrio-backup-cifrado-${todayISO()}.json`);
+  saveSettings({ ultimaCopiaSeguridad: new Date().toISOString() });
 }
 
 async function importEncryptedBackup(fileObj, password, { merge = false } = {}) {

@@ -65,6 +65,8 @@ const ViewMiDia = (() => {
         </div>
       </div>
 
+      ${backupReminderBanner()}
+
       <button class="rescue-btn" id="rescueBtn">🆘 Hoy no me encuentro bien</button>
 
       <div class="state-card" id="stateCard">
@@ -98,6 +100,8 @@ const ViewMiDia = (() => {
 
     document.getElementById("rescueBtn").onclick = () => ViewRescate.open();
     document.getElementById("stateCard").onclick = () => openStateSheet();
+    const goBackupBtn = document.getElementById("goBackupBtn");
+    if (goBackupBtn) goBackupBtn.onclick = () => Router.navigate("perfil", "privacidad");
     document.querySelectorAll(".quick-tile").forEach((t) => (t.onclick = () => handleQuickTile(t.dataset.v, today, current)));
 
     ensureDailyMealsSeeded(today, current);
@@ -338,6 +342,17 @@ const ViewMiDia = (() => {
     area.querySelectorAll("[data-open-routine]").forEach((el) => { el.onclick = () => ViewEjercicio.openRoutine(el.dataset.openRoutine); });
   }
 
+  function backupReminderBanner() {
+    const settings = Store.getSettings();
+    if (settings.recordatorios === false) return "";
+    const last = settings.ultimaCopiaSeguridad;
+    const dias = last ? Math.floor((Date.now() - new Date(last).getTime()) / 86400000) : null;
+    if (dias !== null && dias < 30) return "";
+    const texto = dias === null
+      ? "Todavía no has hecho ninguna copia de seguridad de tus datos."
+      : `Tu última copia de seguridad es de hace ${dias} días.`;
+    return `<div class="banner orange" style="margin-bottom:10px;">⏰ <div>${texto} <button class="btn ghost small" id="goBackupBtn" style="margin-top:6px;">Hacer copia ahora</button></div></div>`;
+  }
   function pickWellnessCategory(state) {
     if (!state) return "digestiones";
     const map = { bien: "recuperacion", hinchazon: "digestiones", dolor: "respiracion", diarrea: "hidratacion", cansancio: "cansancio", estres: "respiracion", posible_brote: "descanso", brote_confirmado: "descanso" };

@@ -40,6 +40,7 @@ const ViewPrivacidad = (() => {
       <div class="card">
         <h3>Copia de seguridad cifrada</h3>
         <p class="text-sm text-muted">El archivo exportado está cifrado con una contraseña que tú eliges aquí (puede ser igual o distinta a la de desbloqueo). Sin esa contraseña, el archivo es ilegible para cualquiera, incluido tú mismo si la olvidas.</p>
+        <div id="backupStatusBox"></div>
         <div class="field"><label>Contraseña para esta copia de seguridad</label><input type="password" id="backupPass" /></div>
         <button class="btn secondary" id="exportBtn">⬇️ Exportar copia de seguridad cifrada (.json)</button>
         <div class="field" style="margin-top:14px;"><label>Restaurar desde un archivo</label>
@@ -74,7 +75,25 @@ const ViewPrivacidad = (() => {
     renderFaceIdStatus();
     renderAutoLock();
     renderStrictPrivacy();
+    renderBackupStatus();
     wireActions();
+  }
+
+  function renderBackupStatus() {
+    const box = document.getElementById("backupStatusBox");
+    const settings = Store.getSettings();
+    const last = settings.ultimaCopiaSeguridad;
+    if (!last) {
+      box.innerHTML = `<div class="banner orange" style="margin:0 0 10px;">⏰ Todavía no has hecho ninguna copia de seguridad. Si pierdes el iPhone o lo borras, perderías todos tus datos.</div>`;
+      return;
+    }
+    const dias = Math.floor((Date.now() - new Date(last).getTime()) / 86400000);
+    const fecha = new Date(last).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" });
+    if (dias >= 30) {
+      box.innerHTML = `<div class="banner orange" style="margin:0 0 10px;">⏰ Tu última copia de seguridad es de hace ${dias} días (${fecha}). Te recomendamos hacer una nueva.</div>`;
+    } else {
+      box.innerHTML = `<p class="text-sm text-muted" style="margin-top:0;">✅ Última copia de seguridad: ${dias === 0 ? "hoy" : "hace " + (dias === 1 ? "1 día" : dias + " días")} (${fecha}).</p>`;
+    }
   }
 
   function renderStrictPrivacy() {
@@ -161,6 +180,7 @@ const ViewPrivacidad = (() => {
       try {
         await Store.downloadEncryptedBackup(pass);
         UI.showToast("Copia de seguridad descargada");
+        renderBackupStatus();
       } catch (e) {
         alert(e.message || "No se ha podido exportar la copia de seguridad.");
       }
