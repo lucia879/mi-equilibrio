@@ -78,7 +78,35 @@ const Db = (() => {
     return null;
   }
 
-  return { open, get, getAll, put, delete: del, clear, count, estimateUsage };
+  // Pide almacenamiento "persistente" al navegador (en iOS/Safari, ayuda a
+  // que el sistema no borre los datos de este origen bajo presión de
+  // espacio, aunque no lo garantiza: por eso el resultado se muestra tal
+  // cual a la usuaria, nunca como una promesa absoluta — igual de
+  // importante seguir haciendo copias de seguridad externas). Es un
+  // conocido límite honesto, no un error: ningún navegador ofrece una
+  // garantía al 100% de retención indefinida controlada solo por JavaScript.
+  async function requestPersistentStorage() {
+    if (!navigator.storage || !navigator.storage.persist) return { soportado: false, concedido: false };
+    try {
+      const yaPersistente = navigator.storage.persisted ? await navigator.storage.persisted() : false;
+      if (yaPersistente) return { soportado: true, concedido: true };
+      const concedido = await navigator.storage.persist();
+      return { soportado: true, concedido };
+    } catch (e) {
+      return { soportado: true, concedido: false, error: e.message };
+    }
+  }
+
+  async function isStoragePersisted() {
+    if (!navigator.storage || !navigator.storage.persisted) return null; // null = el navegador no informa de esto
+    try {
+      return await navigator.storage.persisted();
+    } catch (e) {
+      return null;
+    }
+  }
+
+  return { open, get, getAll, put, delete: del, clear, count, estimateUsage, requestPersistentStorage, isStoragePersisted };
 })();
 
 window.Db = Db;

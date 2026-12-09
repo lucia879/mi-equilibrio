@@ -282,10 +282,40 @@ const ViewAlmacenamiento = (() => {
       </table>
       <p class="text-sm text-muted" style="margin-top:10px;">Según el navegador (estimación del sistema): ${sistemaTxt}.</p>
       <button class="btn ghost small" id="refreshBreakdown">↻ Recalcular</button>
+      <div id="persistBox" style="margin-top:14px;"></div>
     `;
     document.getElementById("refreshBreakdown").onclick = async () => { lastBreakdown = null; await renderBreakdown(); };
     renderGrowth(b);
     checkLimit(b);
+    renderPersistBox();
+  }
+
+  // Estado de "almacenamiento persistente" (ver js/db.js): un límite
+  // honesto, no una garantía — por eso se muestra tal cual, con el aviso de
+  // que conviene seguir haciendo copias de seguridad externas en cualquier
+  // caso (ningún navegador promete retención indefinida solo por esto).
+  async function renderPersistBox() {
+    const box = document.getElementById("persistBox");
+    if (!box) return;
+    const persistido = await Db.isStoragePersisted();
+    if (persistido === null) {
+      box.innerHTML = `<p class="text-sm text-muted">Este navegador no informa si el almacenamiento es "persistente". Haz copias de seguridad periódicas de todos modos.</p>`;
+      return;
+    }
+    if (persistido) {
+      box.innerHTML = `<p class="text-sm" style="color:var(--accent);">✓ Almacenamiento persistente concedido por el navegador: menos probable que borre estos datos por falta de espacio. Aun así, haz copias de seguridad periódicas: esto no es una garantía absoluta.</p>`;
+    } else {
+      box.innerHTML = `
+        <p class="text-sm text-muted">⚠️ El navegador todavía no ha concedido almacenamiento "persistente" (puede borrar estos datos bajo presión de espacio, sobre todo si no usas la app a menudo).</p>
+        <button class="btn ghost small" id="requestPersistBtn">Solicitar almacenamiento persistente</button>
+      `;
+      const btn = document.getElementById("requestPersistBtn");
+      if (btn) btn.onclick = async () => {
+        const r = await Db.requestPersistentStorage();
+        UI.showToast(r.concedido ? "Concedido" : "El navegador no lo ha concedido todavía (sigue haciendo copias de seguridad)");
+        renderPersistBox();
+      };
+    }
   }
 
   const FOTOS_SUFICIENTES_PARA_MEDIA = 10;

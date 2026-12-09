@@ -50,10 +50,19 @@ const ViewRescate = (() => {
       return;
     }
     if (alarma) {
+      // Mismo contenido que usa "Seguridad médica" y el Asistente
+      // (SAFETY_ALERTS, en js/data/medicalRefs.js): una sola definición de
+      // "qué es una alarma", no tres copias del mismo texto que puedan
+      // quedar descoordinadas entre sí si se actualiza una y no las otras.
+      const detalle = (window.SAFETY_ALERTS || [])
+        .filter((a) => a.nivel === "urgente")
+        .map((a) => `<div class="banner red" style="margin-top:6px;">🚨 <div><strong>${UI.escapeHtml(a.titulo)}</strong><br>${UI.escapeHtml(a.accion)}</div></div>`)
+        .join("");
       box.innerHTML = `
         <div class="banner red">🚨 <div><strong>Prioriza tu seguridad</strong><br>
-          Con signos de alarma, contacta cuanto antes con tu equipo de Digestivo. Si el dolor es muy intenso, hay sangrado abundante, fiebre alta, vómitos repetidos que no te dejan hidratarte, o sospecha de obstrucción: acude a urgencias o llama al <a href="tel:112" style="font-weight:800;">112</a>.</div>
+          Con signos de alarma, contacta cuanto antes con tu equipo de Digestivo. Si es grave, acude a urgencias o llama al <a href="tel:112" style="font-weight:800;">112</a>.</div>
         </div>
+        ${detalle}
         <p class="text-sm text-muted">El resto de recomendaciones de alimentación y ejercicio quedan en segundo plano hasta que tengas una valoración médica.</p>
       `;
       return;

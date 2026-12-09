@@ -272,8 +272,21 @@ const ViewAlimentacion = (() => {
     document.getElementById("goPlanificador").onclick = () => Router.navigate("planificador");
   }
 
+  // El menú de tuppers es para la COMIDA principal de oficina, no para un
+  // snack o un postre: antes se elegía de entre TODAS las recetas marcadas
+  // "tupper: true" (incluidas galletas, bolitas energéticas o compotas,
+  // pensadas para desayuno/merienda/snack_dulce, solo porque también se
+  // conservan bien en un tupper) — fallo real confirmado por una auditoría
+  // externa (dic. 2026): el generador podía proponer galletas como comida
+  // del mediodía. Ahora, además de "tupper: true", exige que la receta
+  // esté categorizada como "comida" (plato principal), igual que hace el
+  // resto de la app para distinguir comidas de snacks.
+  function esComidaPrincipalParaTupper(r) {
+    return r.tupper && Array.isArray(r.cat) && r.cat.includes("comida");
+  }
+
   function generateWeekMenu(forceNew = false) {
-    const pool = RECIPES.filter((r) => r.tupper);
+    const pool = RECIPES.filter(esComidaPrincipalParaTupper);
     const seedBase = forceNew ? Date.now() : dayOfWeekSeed();
     const menu = DIAS_OFICINA.map((dia, i) => {
       const r = pool[(seedBase + i * 13) % pool.length];
@@ -310,7 +323,7 @@ const ViewAlimentacion = (() => {
   }
 
   function showAlternativas(dayIdx, menu) {
-    const pool = RECIPES.filter((r) => r.tupper && r.id !== menu[dayIdx].recetaId);
+    const pool = RECIPES.filter((r) => esComidaPrincipalParaTupper(r) && r.id !== menu[dayIdx].recetaId);
     const state = Store.getCurrentState();
     const foodKey = state && state.sintomas && state.sintomas.length ? state.sintomas[0] : null;
     let preferred = foodKey ? pool.filter((r) => r.estados.includes(foodKey)) : [];

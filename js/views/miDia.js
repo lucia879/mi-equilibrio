@@ -358,9 +358,15 @@ const ViewMiDia = (() => {
     const map = { bien: "recuperacion", hinchazon: "digestiones", dolor: "respiracion", diarrea: "hidratacion", cansancio: "cansancio", estres: "respiracion", posible_brote: "descanso", brote_confirmado: "descanso" };
     return (state.sintomas || []).map((s) => map[s]).find(Boolean) || "digestiones";
   }
+  // Esta tarjeta sugiere la COMIDA del tupper de hoy, no un snack: exigir
+  // también "comida" (plato principal) además de "tupper: true" evita que
+  // se sugiera una galleta o una bolita energética como comida del
+  // mediodía (mismo fallo real, y mismo criterio, que en
+  // js/views/alimentacion.js → esComidaPrincipalParaTupper).
   function pickTupper(foodKey, seed) {
-    const pool = RECIPES.filter((r) => r.tupper && (r.estados.includes(foodKey) || foodKey === "mantenimiento"));
-    const list = pool.length ? pool : RECIPES.filter((r) => r.tupper);
+    const esComidaTupper = (r) => r.tupper && Array.isArray(r.cat) && r.cat.includes("comida");
+    const pool = RECIPES.filter((r) => esComidaTupper(r) && (r.estados.includes(foodKey) || foodKey === "mantenimiento"));
+    const list = pool.length ? pool : RECIPES.filter(esComidaTupper);
     return list.length ? list[seed % list.length] : null;
   }
   function pickExercise(nivel, seed) {

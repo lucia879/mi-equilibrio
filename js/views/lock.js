@@ -29,7 +29,7 @@ const ViewLock = (() => {
         <h2>Configura tu acceso</h2>
         <p class="text-sm text-muted">Antes de usar Mi Equilibrio, crea una contraseña de respaldo. Es la única forma de recuperar tus datos si cambias de iPhone o Face ID deja de funcionar: sin ella, nadie (ni siquiera nosotros) puede acceder a tus datos ni recuperar la contraseña.</p>
         <div class="field">
-          <label>Contraseña de respaldo (mínimo 6 caracteres)</label>
+          <label>Contraseña de respaldo (mínimo 8 caracteres)</label>
           <input type="password" id="setupPass1" />
           ${PasswordStrength.renderBarHTML()}
         </div>
@@ -46,13 +46,14 @@ const ViewLock = (() => {
       const p1 = document.getElementById("setupPass1").value;
       const p2 = document.getElementById("setupPass2").value;
       const msg = document.getElementById("setupMsg");
-      if (p1.length < 6) { msg.textContent = "Usa al menos 6 caracteres."; return; }
+      if (p1.length < 8) { msg.textContent = "Usa al menos 8 caracteres."; return; }
       if (p1 !== p2) { msg.textContent = "Las dos contraseñas no coinciden."; return; }
       msg.textContent = "Creando...";
       await Auth.setupPassword(p1);
       await Store.hydrate();
-      const migrated = Store.migrateLegacyLocalStorage();
+      const { migrated, fallidas } = await Store.migrateLegacyLocalStorage();
       if (migrated) UI.showToast && setTimeout(() => UI.showToast(`Se han recuperado y cifrado ${migrated} grupos de datos de la versión anterior`), 400);
+      if (fallidas && fallidas.length) UI.showToast && setTimeout(() => UI.showToast(`⚠️ No se pudieron migrar ${fallidas.length} grupo(s) de datos; se reintentará más adelante, no se han borrado`), 1200);
       onUnlocked();
     };
   }
@@ -88,10 +89,17 @@ const ViewLock = (() => {
     }
     document.getElementById("unlockBtn").onclick = async () => {
       msg.textContent = "Comprobando...";
-      const ok = await Auth.unlockWithPassword(document.getElementById("unlockPass").value);
-      if (!ok) { msg.textContent = "Contraseña incorrecta."; return; }
-      await Store.hydrate();
-      onUnlocked();
+      try {
+        const ok = await Auth.unlockWithPassword(document.getElementById("unlockPass").value);
+        if (!ok) { msg.textContent = "Contraseña incorrecta."; return; }
+        await Store.hydrate();
+        onUnlocked();
+      } catch (e) {
+        // Retraso progresivo tras varios intentos fallidos (ver js/auth.js):
+        // aquí llega como error, no como "false", para distinguirlo de una
+        // contraseña simplemente incorrecta.
+        msg.textContent = e.message || "No se ha podido desbloquear.";
+      }
     };
   }
 

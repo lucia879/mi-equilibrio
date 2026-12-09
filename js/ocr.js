@@ -90,12 +90,7 @@ const Ocr = (() => {
 
   async function deleteModel() {
     await Db.delete("models", LANGDATA_ID);
-    if (cachedWorker) {
-      try { await cachedWorker.terminate(); } catch (e) { /* no pasa nada si ya estaba cerrado */ }
-    }
-    cachedWorker = null;
-    workerReadyPromise = null;
-    if (activeLangBlobUrl) { URL.revokeObjectURL(activeLangBlobUrl); activeLangBlobUrl = null; }
+    await resetWorker();
   }
 
   async function getLangBlobUrl() {
@@ -122,7 +117,17 @@ const Ocr = (() => {
           cacheMethod: "none", // esta app ya gestiona su propio almacenamiento cifrado; que Tesseract no cree el suyo
           logger: () => {},
         });
-        URL.revokeObjectURL(langBlobUrl);
+        // Antes se revocaba el blob URL justo aquí, nada más crear el
+        // worker. Fallo real (auditoría externa, dic. 2026, "TypeError:
+        // Failed to fetch"): Tesseract.js carga el paquete de idioma desde
+        // su propio hilo de Worker, y esa carga puede no haber terminado
+        // de verdad en el instante exacto en que esta promesa se resuelve
+        // (o puede reintentarse/recargarse más adelante); revocar el blob
+        // demasiado pronto lo deja inválido para esa carga. Ahora se
+        // conserva en `activeLangBlobUrl` mientras el worker esté vivo, y
+        // solo se revoca al borrar el modelo o reemplazar el worker (ver
+        // deleteModel), nunca mientras pueda seguir haciendo falta.
+        activeLangBlobUrl = langBlobUrl;
         cachedWorker = worker;
         return worker;
       })();
@@ -152,48 +157,9 @@ const Ocr = (() => {
   }
 
   // --- Reconocimiento + extracción de sugerencias (nunca inventa nada) ---
-
-  const UNIT_PATTERN = "(?:mg\\/dl|mg\\/dL|mg\\/l|mg\\/L|mg\\/kg|µg\\/dl|µg\\/dL|mcg\\/dl|mcg\\/dL|µg\\/l|µg\\/L|ng\\/ml|ng\\/mL|pg\\/ml|pg\\/mL|g\\/dl|g\\/dL|%|UI\\/l|UI\\/L|U\\/l|U\\/L|mmol\\/l|mmol\\/L)";
-  const NUM_PATTERN = "(\\d{1,5}(?:[.,]\\d{1,3})?)";
-  const DATE_PATTERN = "(\\d{1,2}[\\/\\-.]\\d{1,2}[\\/\\-.]\\d{2,4})";
-
-  // Sinónimos habituales en informes españoles para cada parámetro ya
-  // conocido por la app (ver LAB_PARAMS en js/views/perfil.js); se repiten
-  // aquí a propósito (en vez de importarlos) para no acoplar este módulo
-  // genérico de OCR a la pantalla de analíticas.
-  const KNOWN_PARAM_PATTERNS = [
-    { key: "calprotectina", re: /calprotectina[^\n]{0,40}/i },
-    { key: "pcr", re: /(?:prote[ií]na c reactiva|pcr)[^\n]{0,40}/i },
-    { key: "hierro", re: /\bhierro\b[^\n]{0,40}/i },
-    { key: "ferritina", re: /ferritina[^\n]{0,40}/i },
-    { key: "b12", re: /(?:vitamina b12|vit\.?\s*b12|cobalamina)[^\n]{0,40}/i },
-    { key: "vitaminaD", re: /vitamina d[^\n]{0,40}/i },
-    { key: "hemoglobina", re: /hemoglobina[^\n]{0,40}/i },
-  ];
-
-  function extractCandidates(text) {
-    const candidates = [];
-    const lines = text.split(/\r?\n/);
-    for (const { key, re } of KNOWN_PARAM_PATTERNS) {
-      for (const line of lines) {
-        const m = line.match(re);
-        if (!m) continue;
-        const rest = line.slice(m.index);
-        const numMatch = rest.match(new RegExp(NUM_PATTERN));
-        const unitMatch = rest.match(new RegExp(UNIT_PATTERN, "i"));
-        if (!numMatch) continue; // sin un número literal en la línea, no hay nada que sugerir
-        candidates.push({
-          key,
-          value: numMatch[1].replace(",", "."),
-          unit: unitMatch ? unitMatch[0] : "",
-          rawLine: line.trim(),
-        });
-        break; // una coincidencia por parámetro es suficiente
-      }
-    }
-    const dateMatch = text.match(new RegExp(DATE_PATTERN));
-    return { candidates, dateGuess: dateMatch ? dateMatch[1] : null };
-  }
+  // La extracción de parámetro/valor/unidad vive en js/lab-extractor.js
+  // (sin dependencias de Tesseract/Worker), para poder probarse con
+  // pruebas automatizadas simples; ver tests/lab-extractor.test.js.
 
   function withTimeout(promise, ms) {
     return Promise.race([
@@ -202,14 +168,46 @@ const Ocr = (() => {
     ]);
   }
 
+  // Descarta el worker actual (si lo hay) para que la próxima llamada cree
+  // uno nuevo desde cero. Se usa tras un fallo de reconocimiento: un
+  // worker de Tesseract que ha fallado una vez (por ejemplo, por quedarse
+  // sin memoria WASM a mitad de un reconocimiento) no es de fiar para los
+  // siguientes intentos.
+  async function resetWorker() {
+    if (cachedWorker) {
+      try { await cachedWorker.terminate(); } catch (e) { /* ya podía estar roto */ }
+    }
+    cachedWorker = null;
+    workerReadyPromise = null;
+    if (activeLangBlobUrl) { try { URL.revokeObjectURL(activeLangBlobUrl); } catch (e) { /* no crítico */ } activeLangBlobUrl = null; }
+  }
+
   // file: objeto File (de un <input type="file">), foto o PDF.
   // Devuelve { text, candidates, dateGuess } o lanza un error legible.
+  // Un único reintento automático con un worker NUEVO si el primer intento
+  // falla (timeout o error del worker): cubre el caso típico de un worker
+  // que ha quedado en mal estado tras un fallo puntual, sin reintentar
+  // indefinidamente ni ocultar un fallo persistente real.
   async function recognize(file, { timeoutMs = 60000 } = {}) {
     const imageDataUrl = await fileToImageDataUrl(file);
-    const worker = await withTimeout(ensureWorker(), timeoutMs);
-    const { data } = await withTimeout(worker.recognize(imageDataUrl), timeoutMs);
-    const { candidates, dateGuess } = extractCandidates(data.text || "");
-    return { text: data.text || "", candidates, dateGuess };
+    let lastError;
+    for (let intento = 1; intento <= 2; intento++) {
+      try {
+        const worker = await withTimeout(ensureWorker(), timeoutMs);
+        const { data } = await withTimeout(worker.recognize(imageDataUrl), timeoutMs);
+        const { candidates, dateGuess } = LabExtractor.extractCandidates(data.text || "");
+        return { text: data.text || "", candidates, dateGuess };
+      } catch (e) {
+        lastError = e;
+        await resetWorker();
+      }
+    }
+    throw new Error(
+      (lastError && lastError.message === "timeout"
+        ? "El reconocimiento de texto ha tardado demasiado."
+        : "No se ha podido reconocer el texto de esta imagen/documento.") +
+        " Puedes rellenar los valores a mano."
+    );
   }
 
   return { isAvailable, downloadModel, deleteModel, recognize, isPdf };

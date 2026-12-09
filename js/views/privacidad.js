@@ -21,7 +21,7 @@ const ViewPrivacidad = (() => {
       <div class="card">
         <h3>Contraseña de respaldo</h3>
         <p class="text-sm text-muted">Esta contraseña SIEMPRE puede desbloquear la app, con o sin Face ID. Si la olvidas y también pierdes el acceso a Face ID, no hay forma de recuperar los datos: no existe ningún "recuperar contraseña" por tu email ni por ningún otro medio (no hay servidor que pueda hacerlo).</p>
-        <div class="field"><label>Contraseña de respaldo actual</label><input type="password" id="curPass" placeholder="Solo si vas a cambiarla" /></div>
+        <div class="field"><label>Contraseña de respaldo actual</label><input type="password" id="curPass" placeholder="Obligatoria para cambiarla" /></div>
         <div class="field">
           <label>Contraseña nueva</label>
           <input type="password" id="newPass" />
@@ -175,12 +175,14 @@ const ViewPrivacidad = (() => {
     backupPassEl.addEventListener("input", () => PasswordStrength.updateBar(backupPassStrength, backupPassEl.value));
 
     document.getElementById("changePassBtn").onclick = async () => {
+      const curPass = document.getElementById("curPass").value;
       const p1 = document.getElementById("newPass").value;
       const p2 = document.getElementById("newPass2").value;
-      if (p1.length < 6) return UI.showToast("La contraseña debe tener al menos 6 caracteres");
+      if (!curPass) return UI.showToast("Introduce tu contraseña actual");
+      if (p1.length < 8) return UI.showToast("La contraseña debe tener al menos 8 caracteres");
       if (p1 !== p2) return UI.showToast("Las dos contraseñas nuevas no coinciden");
       try {
-        await Auth.setNewPassword(p1);
+        await Auth.setNewPassword(p1, curPass);
         document.getElementById("curPass").value = "";
         document.getElementById("newPass").value = "";
         document.getElementById("newPass2").value = "";
@@ -209,8 +211,23 @@ const ViewPrivacidad = (() => {
       reader.onload = async () => {
         try {
           const fileObj = JSON.parse(reader.result);
-          await Store.importEncryptedBackup(fileObj, pass);
-          UI.showToast("Copia de seguridad restaurada");
+          const { resumen } = await Store.importEncryptedBackup(fileObj, pass);
+          const fallos = resumen.registros.fallidos.length + resumen.fotos.fallidos.length + resumen.documentos.fallidos.length;
+          if (fallos) {
+            // No se presenta como un éxito si algo no se ha podido restaurar:
+            // se dice exactamente qué sí y qué no (hallazgo de una auditoría
+            // externa, dic. 2026: antes siempre se mostraba "restaurada" aunque
+            // faltara algo).
+            alert(
+              `Restauración completada con avisos:\n` +
+              `• Grupos de datos: ${resumen.registros.ok} recuperados, ${resumen.registros.fallidos.length} con error (${resumen.registros.fallidos.join(", ") || "-"}).\n` +
+              `• Fotos: ${resumen.fotos.ok} recuperadas, ${resumen.fotos.fallidos.length} no se pudieron restaurar.\n` +
+              `• Documentos: ${resumen.documentos.ok} recuperados, ${resumen.documentos.fallidos.length} no se pudieron restaurar.\n\n` +
+              `Lo demás sí se ha recuperado correctamente. No se ha borrado nada de lo que ya tenías en este dispositivo antes de restaurar.`
+            );
+          } else {
+            UI.showToast(`Copia de seguridad restaurada: ${resumen.registros.ok} grupo(s) de datos, ${resumen.fotos.ok} foto(s), ${resumen.documentos.ok} documento(s)`);
+          }
           Router.navigate("dia");
         } catch (e) {
           alert(e.message || "No se ha podido restaurar la copia de seguridad.");

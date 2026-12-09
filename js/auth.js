@@ -30,6 +30,43 @@ const Auth = (() => {
 
   const getKeyRecord = (id) => Db.get("keys", id);
 
+  // --- Retraso progresivo tras intentos fallidos con la contraseña ---
+  // Solo afecta al desbloqueo POR CONTRASEÑA: Face ID/WebAuthn ya depende
+  // de la propia protección biométrica del sistema operativo, no de un
+  // valor que se pueda probar por fuerza bruta aquí. Guardado en claro en
+  // localStorage a propósito (no es información de salud, solo un
+  // contador de seguridad) porque tiene que poder consultarse ANTES de
+  // desbloquear, cuando todavía no existe ninguna clave con la que cifrar
+  // nada. El máximo son 60s de espera entre intentos: un bloqueo sin
+  // límite, en una app sin "recuperar contraseña por email/servidor",
+  // equivaldría a dejar a la propia usuaria sin acceso a sus datos por un
+  // despiste, que es justo lo que esta auditoría pide evitar.
+  const ATTEMPTS_KEY = "mieq_intentosFallidos";
+  const LOCKOUT_UNTIL_KEY = "mieq_bloqueadoHasta";
+  const BACKOFF_SCHEDULE_MS = [0, 0, 0, 5000, 15000, 30000, 60000];
+
+  function getFailedAttempts() {
+    return parseInt(localStorage.getItem(ATTEMPTS_KEY) || "0", 10) || 0;
+  }
+  function getLockoutRemainingMs() {
+    const until = parseInt(localStorage.getItem(LOCKOUT_UNTIL_KEY) || "0", 10) || 0;
+    return Math.max(0, until - Date.now());
+  }
+  function registerFailedPasswordAttempt() {
+    const attempts = getFailedAttempts() + 1;
+    try {
+      localStorage.setItem(ATTEMPTS_KEY, String(attempts));
+      const delay = BACKOFF_SCHEDULE_MS[Math.min(attempts - 1, BACKOFF_SCHEDULE_MS.length - 1)];
+      if (delay > 0) localStorage.setItem(LOCKOUT_UNTIL_KEY, String(Date.now() + delay));
+    } catch (e) { /* localStorage no disponible: el retraso no se aplica, pero el desbloqueo sigue siendo correcto */ }
+  }
+  function clearFailedPasswordAttempts() {
+    try {
+      localStorage.removeItem(ATTEMPTS_KEY);
+      localStorage.removeItem(LOCKOUT_UNTIL_KEY);
+    } catch (e) { /* no crítico */ }
+  }
+
   function isUnlocked() {
     return dekKey !== null;
   }
@@ -62,6 +99,10 @@ const Auth = (() => {
   }
 
   async function unlockWithPassword(password) {
+    const remainingMs = getLockoutRemainingMs();
+    if (remainingMs > 0) {
+      throw new Error(`Demasiados intentos seguidos. Espera ${Math.ceil(remainingMs / 1000)} segundos y vuelve a intentarlo.`);
+    }
     const rec = await getKeyRecord("password");
     if (!rec) throw new Error("No hay contraseña de respaldo configurada todavía.");
     const salt = new Uint8Array(CryptoEngine.b64ToBuf(rec.salt));
@@ -71,8 +112,10 @@ const Auth = (() => {
     try {
       rawDek = await CryptoEngine.decryptBytes(kek, rec.iv, rec.data);
     } catch (e) {
-      return false; // contraseña incorrecta: el descifrado AES-GCM falla si la clave no es la correcta
+      registerFailedPasswordAttempt(); // contraseña incorrecta: el descifrado AES-GCM falla si la clave no es la correcta
+      return false;
     }
+    clearFailedPasswordAttempts();
     dekKey = await CryptoEngine.importOperationalKey(rawDek, true);
     scheduleAutoLock();
     // Migración silenciosa: si la contraseña ya se ha comprobado correcta
@@ -88,11 +131,35 @@ const Auth = (() => {
     return true;
   }
 
-  // Re-envuelve la clave de datos actual (ya en memoria, desbloqueada por
-  // cualquier método) bajo una contraseña nueva. No hace falta repetir la
-  // contraseña antigua: estar desbloqueada ya demuestra que se tiene acceso.
-  async function setNewPassword(newPassword) {
+  // Comprueba una contraseña sin tocar el estado global (no toca dekKey):
+  // sirve para volver a pedir la contraseña actual antes de una acción
+  // sensible (cambiarla), sin necesidad de bloquear/desbloquear la app.
+  async function verifyPassword(password) {
+    const rec = await getKeyRecord("password");
+    if (!rec) return false;
+    const salt = new Uint8Array(CryptoEngine.b64ToBuf(rec.salt));
+    const kek = await CryptoEngine.pbkdf2DeriveKey(password, salt, rec.iterations || 210000);
+    try {
+      await CryptoEngine.decryptBytes(kek, rec.iv, rec.data);
+      return true;
+    } catch (e) {
+      return false; // el descifrado AES-GCM falla si la contraseña no es la correcta
+    }
+  }
+
+  // Re-envuelve la clave de datos actual bajo una contraseña nueva.
+  // Antes bastaba con que la app estuviera desbloqueada (por ejemplo por
+  // Face ID, o porque alguien la encontró desbloqueada sobre la mesa) para
+  // poder cambiar la contraseña de respaldo sin saber la anterior — fallo
+  // real señalado por una auditoría externa (dic. 2026): la propia interfaz
+  // pedía la contraseña actual, pero el código nunca la comprobaba. Ahora
+  // es obligatoria y se verifica de verdad contra el registro guardado
+  // (igual que un desbloqueo normal, pero sin tocar dekKey ni la sesión).
+  async function setNewPassword(newPassword, currentPassword) {
     requireUnlocked();
+    if (!currentPassword) throw new Error("Introduce tu contraseña actual para poder cambiarla.");
+    const ok = await verifyPassword(currentPassword);
+    if (!ok) throw new Error("La contraseña actual no es correcta.");
     await wrapAndStore("password", newPassword);
     return true;
   }
@@ -233,26 +300,46 @@ const Auth = (() => {
     onLockCallback = cb;
   }
 
-  function lock() {
-    dekKey = null;
+  // Antes borraba la clave y la caché en memoria de forma inmediata y
+  // síncrona, sin esperar a que las escrituras pendientes (Store.persistAsync,
+  // en segundo plano) hubieran terminado de verdad de guardarse en
+  // IndexedDB — si una de esas escrituras aún no había terminado, el dato
+  // podía desaparecer (quedaba solo en la caché en memoria, que se borraba
+  // aquí mismo). Confirmado como fallo real por una auditoría externa
+  // (dic. 2026). Ahora espera (con un límite de tiempo, para no bloquear el
+  // bloqueo indefinidamente si algo se queda colgado) a que terminen antes
+  // de borrar la clave y la caché.
+  async function lock() {
     if (lockTimer) clearTimeout(lockTimer);
+    if (window.Store && Store.flushPending) {
+      try { await Store.flushPending(); } catch (e) { /* mejor esfuerzo: se bloquea igualmente */ }
+    }
+    dekKey = null;
     if (window.Store && Store.clearCache) Store.clearCache();
     if (window.Photos && Photos.clearCache) Photos.clearCache();
     if (onLockCallback) onLockCallback();
   }
 
   async function wipeEverything() {
+    // Espera las escrituras pendientes ANTES de borrar: si no, una escritura
+    // en curso podría terminar justo después del borrado y "resucitar" un
+    // registro que se acababa de eliminar.
+    if (window.Store && Store.flushPending) {
+      try { await Store.flushPending(); } catch (e) { /* mejor esfuerzo */ }
+    }
     dekKey = null;
     await Db.clear("keys");
     await Db.clear("records");
     await Db.clear("photos");
+    await Db.clear("labDocs");
+    await Db.clear("models");
     if (window.Store && Store.clearCache) Store.clearCache();
     if (window.Photos && Photos.clearCache) Photos.clearCache();
   }
 
   return {
     isUnlocked, isSetUp, isFaceIdEnrolled, faceIdAvailable,
-    setupPassword, unlockWithPassword, setNewPassword,
+    setupPassword, unlockWithPassword, setNewPassword, verifyPassword,
     enrollFaceId, unlockWithFaceId, disableFaceId,
     encryptRecord, decryptRecord, encryptBytesRaw, decryptBytesRaw,
     setAutoLockMinutes, getAutoLockMinutes, scheduleAutoLock,

@@ -96,6 +96,10 @@
     if (registrarBtn) registrarBtn.addEventListener("click", () => ViewRegistrar.open());
     applyTheme();
     registerServiceWorker();
+    // Pide almacenamiento persistente al navegador (ver js/db.js): no
+    // bloquea el arranque, y su resultado se consulta y se muestra en
+    // Almacenamiento → "Persistencia", no aquí.
+    if (Db.requestPersistentStorage) Db.requestPersistentStorage().catch(() => {});
 
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
       if (Store.getSettings().tema === "auto") applyTheme();

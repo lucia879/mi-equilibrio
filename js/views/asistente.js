@@ -397,7 +397,30 @@ const ViewAsistente = (() => {
       .join("");
   }
 
+  // Mismo contenido que usa la vista "Seguridad médica" y el banner de
+  // alarma del modo "Hoy no me encuentro bien" (SAFETY_ALERTS, en
+  // js/data/medicalRefs.js): así no hay dos definiciones de "qué es una
+  // alarma" que puedan desincronizarse entre sí.
+  function respondAlarma(ids) {
+    const alertas = ids.map((id) => (window.SAFETY_ALERTS || []).find((a) => a.id === id)).filter(Boolean);
+    const detalle = alertas
+      .map((a) => `<div class="banner red" style="margin-top:6px;">🚨 <div><strong>${UI.escapeHtml(a.titulo)}</strong><br>${UI.escapeHtml(a.accion)}</div></div>`)
+      .join("");
+    const intro = "Lo que describes suena a una posible señal de alarma médica. Antes que nada, prioriza tu seguridad.";
+    return {
+      reply: intro + " Si es grave, acude a urgencias o llama al 112.",
+      html: `<div class="banner red">🚨 <div><strong>Prioriza tu seguridad</strong><br>${UI.escapeHtml(intro)}</div></div>${detalle}<p class="text-sm text-muted" style="margin-top:6px;">No te propongo recetas ni ejercicio con esto sin valorar antes: contacta con tu equipo de Digestivo cuanto antes. Puedes abrir también "🆘 Hoy no me encuentro bien" para un plan orientativo completo.</p>`,
+    };
+  }
+
   function respond(rawText) {
+    // Se comprueba ANTES que cualquier otra cosa, sobre el texto tal cual lo
+    // escribe la persona (no sobre el contexto acumulado de la conversación):
+    // ninguna combinación de síntoma/comida/tiempo puede hacer que esto se
+    // salte. Ver js/alarm-detection.js para el detalle y sus pruebas.
+    const alarmas = AlarmDetection.detect(rawText);
+    if (alarmas.length) return respondAlarma(alarmas);
+
     const norm = normalize(rawText);
     const patch = extractConstraints(norm);
     mergeContext(patch);

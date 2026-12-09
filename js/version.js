@@ -1,9 +1,21 @@
 // Version e historial de cambios de la app, mostrados en Mi perfil >
 // Ajustes. Actualizar APP_VERSION/APP_RELEASE_DATE y anadir una entrada al
 // principio de APP_CHANGELOG en cada publicacion relevante.
-window.APP_VERSION = "2026.12.09d";
+window.APP_VERSION = "2026.12.09e";
 window.APP_RELEASE_DATE = "9 de diciembre de 2026";
 window.APP_CHANGELOG = [
+  {
+    version: "2026.12.09e",
+    notas: [
+      "Seguridad: la contrasena debe confirmarse antes de cambiarla, y tras varios intentos fallidos al desbloquear se introduce una espera creciente (nunca bloqueo permanente); minimo de contrasena subido de 6 a 8 caracteres.",
+      "Las fotos y documentos de analiticas ahora cifran tambien su nombre y fecha (antes solo la imagen); compatible con todo lo ya guardado.",
+      "Restaurar una copia de seguridad ya no dice 'restaurado' sin comprobarlo: ahora confirma cuantos registros, fotos y documentos se restauraron de verdad, y avisa si alguno fallo.",
+      "Nuevo aviso en el Centro de almacenamiento para solicitar almacenamiento persistente al dispositivo (evita que iOS borre datos por falta de espacio).",
+      "Corregido un fallo real en el lector de analiticas: 'Vitamina B12: 450 pg/mL' se leia como '12' en vez de '450'; anadida tambien la unidad de la calprotectina (ug/g, mg/g).",
+      "Corregido el generador de tuppers y la sugerencia diaria del panel: ya no proponen una galleta, una bolita energetica o un postre como comida principal de oficina.",
+      "Unificada la deteccion de sintomas de alarma (sangrado, fiebre alta, dolor muy intenso, deshidratacion) entre el asistente y la pantalla de Rescate/SOS.",
+    ],
+  },
   {
     version: "2026.12.09d",
     notas: [

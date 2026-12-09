@@ -26,8 +26,8 @@ const PasswordStrength = (() => {
 
     const labels = ["", "Muy débil", "Débil", "Aceptable", "Fuerte"];
     const colors = ["", "#b23b3b", "#b2792e", "#9c9140", "#3f7d4f"];
-    let tip = "Usa al menos 6 caracteres.";
-    if (len >= 6 && len < 16) tip = "Cuanto más larga, mejor: prueba una frase de varias palabras fácil de recordar para ti, pero difícil de adivinar para otros.";
+    let tip = "Usa al menos 8 caracteres.";
+    if (len >= 8 && len < 16) tip = "Cuanto más larga, mejor: prueba una frase de varias palabras fácil de recordar para ti, pero difícil de adivinar para otros.";
     else if (len >= 16) tip = "Buena longitud. Guárdala en un lugar seguro fuera del móvil: sin ella (y sin tu copia de seguridad) nadie puede recuperar tus datos.";
 
     return { score, label: labels[score], color: colors[score], tip, len };

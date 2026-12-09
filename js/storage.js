@@ -50,22 +50,98 @@ function readRaw(key) {
   return Object.prototype.hasOwnProperty.call(cache, key) ? cache[key] : null;
 }
 
+// writeRaw/set devuelven la promesa real de la escritura: el código
+// existente que no la espera (la inmensa mayoría) sigue funcionando exactamente
+// igual que antes (sigue siendo "en segundo plano" desde su punto de vista),
+// pero quien SÍ necesita la confirmación real (p. ej. migrateLegacyLocalStorage,
+// o Auth.lock() antes de borrar la copia en memoria) ahora puede esperarla.
 function writeRaw(key, value) {
   cache[key] = value;
   emit(key, value);
-  persistAsync(key, value);
+  return persistAsync(key, value);
 }
 
-// Cifra y guarda en IndexedDB en segundo plano. No bloquea la interfaz: si
-// falla (por ejemplo la app se bloqueó justo en ese instante), se avisa por
-// consola y, si existe, con un toast — pero la copia en memoria (`cache`)
-// ya tiene el dato, así que la sesión actual no lo pierde.
+// Escrituras pendientes de confirmar en IndexedDB, para poder esperarlas
+// (flushPending) antes de un bloqueo de la app — ver Auth.lock() — y así no
+// repetir el fallo real encontrado por una auditoría externa (dic. 2026):
+// un registro quedaba solo en memoria y desaparecía al bloquear/desbloquear
+// porque nadie esperaba a que la escritura real hubiera terminado.
+const pendingWrites = new Set();
+let lastPersistError = null;
+const failedWrites = new Map(); // key -> value, para poder reintentar a mano
+
+function flushPending(timeoutMs = 4000) {
+  if (!pendingWrites.size) return Promise.resolve();
+  const all = Promise.allSettled(Array.from(pendingWrites));
+  const timeout = new Promise((resolve) => setTimeout(resolve, timeoutMs));
+  return Promise.race([all, timeout]);
+}
+
+function hasPendingWrites() {
+  return pendingWrites.size > 0;
+}
+
+function getPersistError() {
+  return lastPersistError;
+}
+
+async function retryFailedWrites() {
+  const entries = Array.from(failedWrites.entries());
+  let ok = 0;
+  for (const [key, value] of entries) {
+    try {
+      await persistAsync(key, value);
+      ok++;
+    } catch (e) {
+      // sigue fallando: se queda en failedWrites para el próximo intento
+    }
+  }
+  return { reintentadas: entries.length, resueltas: ok };
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Cifra y guarda en IndexedDB, con reintentos automáticos (fallos de
+// escritura transitorios —p. ej. un bloqueo momentáneo de la base— no deben
+// provocar una pérdida de datos por una única casualidad de tiempo). Si
+// todos los intentos fallan, el error queda visible (toast + getPersistError()
+// + failedWrites, reintentable a mano con retryFailedWrites()) en vez de
+// desaparecer en la consola sin que nadie se entere.
 function persistAsync(key, value) {
-  if (!window.Auth || !window.Db) return; // entorno sin los módulos de cifrado cargados (no debería pasar)
-  if (!Auth.isUnlocked()) return; // no debería ocurrir: la UI exige desbloqueo antes de permitir cambios
-  Auth.encryptRecord(value)
-    .then((blob) => Db.put("records", { key: DB_PREFIX + key, iv: blob.iv, data: blob.data }))
-    .catch((e) => console.warn("No se pudo cifrar/guardar", key, e));
+  if (!window.Auth || !window.Db) return Promise.resolve(); // entorno sin los módulos de cifrado cargados (no debería pasar)
+  if (!Auth.isUnlocked()) return Promise.resolve(); // no debería ocurrir: la UI exige desbloqueo antes de permitir cambios
+
+  const attempt = async () => {
+    let lastErr = null;
+    for (let intento = 0; intento < 3; intento++) {
+      try {
+        const blob = await Auth.encryptRecord(value);
+        await Db.put("records", { key: DB_PREFIX + key, iv: blob.iv, data: blob.data });
+        failedWrites.delete(key);
+        if (lastPersistError && lastPersistError.key === key) lastPersistError = null;
+        return;
+      } catch (e) {
+        lastErr = e;
+        if (intento < 2) await sleep(300 * (intento + 1));
+      }
+    }
+    console.warn("No se pudo cifrar/guardar tras varios intentos", key, lastErr);
+    failedWrites.set(key, value);
+    lastPersistError = { key, message: lastErr && lastErr.message };
+    if (window.UI && UI.showToast) {
+      UI.showToast(`⚠️ No se ha podido guardar "${key}". Se reintentará; revisa el espacio disponible si persiste.`);
+    }
+    throw lastErr;
+  };
+
+  const p = attempt().finally(() => pendingWrites.delete(p));
+  pendingWrites.add(p);
+  // Nunca deja una promesa rechazada "suelta" sin manejar (evita el aviso de
+  // unhandledrejection en navegadores/consola) aunque el llamador no la espere.
+  p.catch(() => {});
+  return p;
 }
 
 // Descifra todo lo guardado en IndexedDB y rellena la caché en memoria.
@@ -118,6 +194,7 @@ async function getStorageBreakdown() {
   let fotosBytes = 0, fotosOriginalesBytes = 0;
   for (const p of photos) {
     fotosBytes += CryptoEngine.binaryByteLength(p.thumbIv) + CryptoEngine.binaryByteLength(p.thumbData);
+    if (p.metaIv) fotosBytes += b64Bytes(p.metaIv) + b64Bytes(p.metaData);
     if (p.originalData) fotosOriginalesBytes += CryptoEngine.binaryByteLength(p.originalIv) + CryptoEngine.binaryByteLength(p.originalData);
   }
 
@@ -147,17 +224,46 @@ async function getStorageBreakdown() {
 // de los registros normales. Los registros (comida del día, entrada del
 // diario) solo guardan el `fotoId` como referencia; la imagen en sí se
 // descifra bajo demanda (ver js/photos.js) y nunca se envía a ningún sitio.
+//
+// Metadatos cifrados (dateISO, nombre, mime) desde dic. 2026: antes viajaban
+// en claro junto al registro (solo los BYTES de la imagen estaban cifrados).
+// Hallazgo reproducido por una auditoría externa: el nombre del plato y la
+// fecha son, igual que el resto de la app, información sobre la salud de la
+// usuaria, y no había razón para que solo estos dos campos quedaran en
+// claro dentro de IndexedDB. Van ahora en un único blob AES-GCM
+// (`metaIv`/`metaData`, mismo patrón que `Auth.encryptRecord`). Los
+// registros guardados ANTES de este cambio siguen teniendo `dateISO`/
+// `nombre`/`mime` en claro y sin `metaIv`: `decryptPhotoMeta()` reconoce
+// ambos formatos (igual que el resto de migraciones de este proyecto, sin
+// tocar ni volver a guardar lo antiguo salvo que se edite explícitamente).
+async function encryptPhotoMeta({ dateISO, nombre, mime }) {
+  const blob = await Auth.encryptRecord({ dateISO, nombre, mime });
+  return { metaIv: blob.iv, metaData: blob.data };
+}
+async function decryptPhotoMeta(rec) {
+  if (rec && rec.metaIv && rec.metaData) {
+    try {
+      const meta = await Auth.decryptRecord(rec.metaIv, rec.metaData);
+      return { dateISO: meta.dateISO || null, nombre: meta.nombre || "", mime: meta.mime || "image/jpeg" };
+    } catch (e) {
+      console.warn("No se pudieron descifrar los metadatos de una foto", e);
+    }
+  }
+  // Formato antiguo (anterior a dic. 2026): metadatos en claro en el registro.
+  return { dateISO: (rec && rec.dateISO) || null, nombre: (rec && rec.nombre) || "", mime: (rec && rec.mime) || "image/jpeg" };
+}
+
 async function savePhoto(dataUrl, { dateISO: fecha = todayISO(), nombre = "" } = {}) {
   if (!dataUrl) return null;
   const { mime, buf } = CryptoEngine.dataUrlToBytes(dataUrl);
   const enc = await Auth.encryptBytesRaw(buf);
+  const { metaIv, metaData } = await encryptPhotoMeta({ dateISO: fecha, nombre, mime });
   const id = uid();
   const sizeBytes = CryptoEngine.binaryByteLength(enc.iv) + CryptoEngine.binaryByteLength(enc.data);
   await Db.put("photos", {
     id,
-    dateISO: fecha,
-    nombre,
-    mime,
+    metaIv,
+    metaData,
     thumbIv: enc.iv,
     thumbData: enc.data,
     sizeBytes,
@@ -171,7 +277,8 @@ async function getPhotoDataUrl(id) {
   const rec = await Db.get("photos", id);
   if (!rec) return null;
   const buf = await Auth.decryptBytesRaw(rec.thumbIv, rec.thumbData);
-  return CryptoEngine.bytesToDataUrl(buf, rec.mime || "image/jpeg");
+  const meta = await decryptPhotoMeta(rec);
+  return CryptoEngine.bytesToDataUrl(buf, meta.mime);
 }
 
 async function deletePhoto(id) {
@@ -180,11 +287,21 @@ async function deletePhoto(id) {
 }
 
 // Cambia solo los metadatos de una foto (nombre, fecha), sin tocar la
-// imagen cifrada en sí. Usado al editar un registro pasado.
+// imagen cifrada en sí. Usado al editar un registro pasado. De paso,
+// convierte el registro al formato con metadatos cifrados si todavía
+// estaba en el formato antiguo en claro (migración silenciosa al escribir,
+// mismo patrón que el resto del proyecto).
 async function updatePhotoMeta(id, patch) {
   const rec = await Db.get("photos", id);
   if (!rec) return;
-  await Db.put("photos", { ...rec, ...patch });
+  const meta = await decryptPhotoMeta(rec);
+  const merged = { ...meta, ...patch };
+  const { metaIv, metaData } = await encryptPhotoMeta(merged);
+  const next = { ...rec, metaIv, metaData };
+  delete next.dateISO;
+  delete next.nombre;
+  delete next.mime;
+  await Db.put("photos", next);
 }
 
 // Recomprime en el sitio las fotos guardadas por encima del tamaño objetivo
@@ -198,8 +315,9 @@ const DEFAULT_PHOTO_TARGET_BYTES = 30 * 1024;
 async function recompressPhoto(id, { targetMaxBytes = DEFAULT_PHOTO_TARGET_BYTES } = {}) {
   const p = await Db.get("photos", id);
   if (!p) return { ahorradoBytes: 0 };
+  const meta = await decryptPhotoMeta(p);
   const buf = await Auth.decryptBytesRaw(p.thumbIv, p.thumbData);
-  const dataUrl = CryptoEngine.bytesToDataUrl(buf, p.mime || "image/jpeg");
+  const dataUrl = CryptoEngine.bytesToDataUrl(buf, meta.mime);
   const recomprimido = await UI.dataUrlToThumbnail(dataUrl, { targetMaxBytes });
   const { buf: newBuf } = CryptoEngine.dataUrlToBytes(recomprimido);
   const enc = await Auth.encryptBytesRaw(newBuf);
@@ -229,7 +347,11 @@ async function recompressOldPhotos(onProgress, { targetMaxBytes = DEFAULT_PHOTO_
 // usuario, tras su propia confirmación en la pantalla.
 async function deleteOldPhotosKeepingData(beforeDateISO) {
   const all = await Db.getAll("photos");
-  const candidatos = all.filter((p) => p.dateISO && p.dateISO < beforeDateISO);
+  const candidatos = [];
+  for (const p of all) {
+    const meta = await decryptPhotoMeta(p);
+    if (meta.dateISO && meta.dateISO < beforeDateISO) candidatos.push(p);
+  }
   for (const p of candidatos) await Db.delete("photos", p.id);
   return { borradas: candidatos.length };
 }
@@ -243,10 +365,11 @@ async function findDuplicatePhotos(onProgress) {
   for (let i = 0; i < all.length; i++) {
     const p = all[i];
     try {
+      const meta = await decryptPhotoMeta(p);
       const buf = await Auth.decryptBytesRaw(p.thumbIv, p.thumbData);
-      const dataUrl = CryptoEngine.bytesToDataUrl(buf, p.mime || "image/jpeg");
+      const dataUrl = CryptoEngine.bytesToDataUrl(buf, meta.mime);
       const { hash, avgColor } = await UI.computeDHash(dataUrl);
-      withHash.push({ id: p.id, dateISO: p.dateISO, nombre: p.nombre, hash, avgColor });
+      withHash.push({ id: p.id, dateISO: meta.dateISO, nombre: meta.nombre, hash, avgColor });
     } catch (e) {
       // foto ilegible/corrupta: se ignora en la detección, no bloquea el resto
     }
@@ -274,9 +397,12 @@ async function findDuplicatePhotos(onProgress) {
 // js/photos.js descifra cada miniatura bajo demanda tras el render.
 async function getPhotoGallery() {
   const photos = await Db.getAll("photos");
-  return photos
-    .map((p) => ({ id: p.id, dateISO: p.dateISO, nombre: p.nombre, createdAt: p.createdAt }))
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const out = [];
+  for (const p of photos) {
+    const meta = await decryptPhotoMeta(p);
+    out.push({ id: p.id, dateISO: meta.dateISO, nombre: meta.nombre, createdAt: p.createdAt });
+  }
+  return out.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
 // Migración única desde la versión anterior (localStorage sin cifrar) a la
@@ -285,20 +411,38 @@ async function getPhotoGallery() {
 // (vacía, porque es la primera vez). Si hay datos antiguos en
 // localStorage, se vuelcan cifrados a IndexedDB y se borran del
 // localStorage sin cifrar.
-function migrateLegacyLocalStorage() {
+// Antes borraba cada clave de localStorage justo después de pedir su
+// cifrado, sin esperar a que esa escritura en IndexedDB se hubiera
+// confirmado de verdad (persistAsync es asíncrono) — si fallaba, el dato
+// desaparecía de los dos sitios a la vez. Ahora espera la confirmación real
+// de cada clave (con sus reintentos automáticos, ver persistAsync) y, si
+// aun así falla, DEJA la copia en localStorage tal cual para no perder nada
+// (queda como estaba antes de la migración; se reintentará en el próximo
+// arranque).
+async function migrateLegacyLocalStorage() {
   let migrated = 0;
-  Object.values(KEYS).forEach((k) => {
+  const fallidas = [];
+  for (const k of Object.values(KEYS)) {
     const raw = localStorage.getItem(DB_PREFIX + k);
-    if (raw === null) return;
+    if (raw === null) continue;
+    let parsed;
     try {
-      set(k, JSON.parse(raw));
+      parsed = JSON.parse(raw);
+    } catch (e) {
+      console.warn("No se pudo parsear el dato antiguo", k, e);
+      fallidas.push(k);
+      continue;
+    }
+    try {
+      await set(k, parsed); // espera la confirmación real (cifrado + Db.put), con sus reintentos
+      localStorage.removeItem(DB_PREFIX + k); // solo se borra el original una vez confirmado
       migrated++;
     } catch (e) {
-      console.warn("No se pudo migrar", k, e);
+      console.warn("No se pudo migrar (se conserva en localStorage para reintentar)", k, e);
+      fallidas.push(k);
     }
-    localStorage.removeItem(DB_PREFIX + k);
-  });
-  return migrated;
+  }
+  return { migrated, fallidas };
 }
 
 function isHydrated() {
@@ -329,7 +473,7 @@ function get(key, fallback) {
 }
 
 function set(key, value) {
-  writeRaw(key, value);
+  return writeRaw(key, value);
 }
 
 function update(key, fallback, fn) {
@@ -839,13 +983,16 @@ async function exportBackup() {
   Object.values(KEYS).forEach((k) => (data[k] = get(k, null)));
   const photoRecords = await Db.getAll("photos");
   const photos = await Promise.all(
-    photoRecords.map(async (p) => ({
-      id: p.id,
-      dateISO: p.dateISO,
-      nombre: p.nombre,
-      createdAt: p.createdAt,
-      dataUrl: await getPhotoDataUrl(p.id),
-    }))
+    photoRecords.map(async (p) => {
+      const meta = await decryptPhotoMeta(p);
+      return {
+        id: p.id,
+        dateISO: meta.dateISO,
+        nombre: meta.nombre,
+        createdAt: p.createdAt,
+        dataUrl: await getPhotoDataUrl(p.id),
+      };
+    })
   );
   const labDocRecords = await Db.getAll("labDocs");
   const labDocs = await Promise.all(
@@ -881,7 +1028,7 @@ function triggerDownload(blob, filename) {
 // puede leer el archivo, ni aunque acceda a él. Usa los mismos primitivos
 // que el resto de la app (PBKDF2 + AES-GCM), nunca en texto plano.
 async function downloadEncryptedBackup(password) {
-  if (!password || password.length < 6) throw new Error("Usa una contraseña de al menos 6 caracteres para la copia de seguridad.");
+  if (!password || password.length < 8) throw new Error("Usa una contraseña de al menos 8 caracteres para la copia de seguridad.");
   const payload = await exportBackup();
   const salt = CryptoEngine.randomBytes(16);
   // Mínimo OWASP (2023) para PBKDF2-HMAC-SHA256. Una copia de seguridad ya
@@ -905,6 +1052,23 @@ async function downloadEncryptedBackup(password) {
   saveSettings({ ultimaCopiaSeguridad: new Date().toISOString() });
 }
 
+// Valida la ESTRUCTURA del archivo antes de escribir nada (versión, forma
+// de los datos): así un archivo claramente dañado o de otra procedencia se
+// rechaza entero, sin dejar la app a medias. No es una validación de
+// integridad criptográfica (eso ya lo hace el descifrado en
+// importEncryptedBackup: si la contraseña o los bytes no son correctos, el
+// descifrado AES-GCM falla y se rechaza antes de llegar aquí).
+function validateBackupStructure(payload) {
+  const problemas = [];
+  if (!payload || typeof payload !== "object") problemas.push("El archivo no contiene un objeto JSON válido.");
+  else {
+    if (!payload.data || typeof payload.data !== "object") problemas.push("Falta la sección de datos principales.");
+    if (payload.photos !== undefined && !Array.isArray(payload.photos)) problemas.push("La sección de fotos no tiene el formato esperado.");
+    if (payload.labDocs !== undefined && !Array.isArray(payload.labDocs)) problemas.push("La sección de documentos no tiene el formato esperado.");
+  }
+  return problemas;
+}
+
 async function importEncryptedBackup(fileObj, password, { merge = false } = {}) {
   if (!fileObj || !fileObj.encrypted) throw new Error("Este archivo no es una copia de seguridad cifrada de Mi Equilibrio.");
   const salt = new Uint8Array(CryptoEngine.b64ToBuf(fileObj.kdf.salt));
@@ -915,56 +1079,86 @@ async function importEncryptedBackup(fileObj, password, { merge = false } = {}) 
   } catch (e) {
     throw new Error("Contraseña incorrecta, o archivo dañado: no se ha podido descifrar la copia de seguridad.");
   }
-  await importBackup(payload, { merge });
-  return payload;
+  const resumen = await importBackup(payload, { merge });
+  return { payload, resumen };
 }
 
+// Restaura una copia de seguridad y DEVUELVE un resumen honesto de lo que
+// realmente se ha recuperado (no solo "ha terminado sin excepción"): antes,
+// un fallo al restaurar una foto o un documento concretos quedaba solo en
+// la consola (console.warn) y la interfaz podía mostrar "restaurado" aunque
+// faltara algo — confirmado como fallo real por una auditoría externa
+// (dic. 2026). Límite honesto: esto NO es una restauración transaccional
+// completa (no se deshace lo ya escrito si algo falla a mitad); si se
+// interrumpe, el resumen deja claro qué se ha recuperado y qué no, en vez
+// de prometer un "todo o nada" que este diseño no puede garantizar del
+// todo sin duplicar temporalmente todo el almacenamiento.
 async function importBackup(payload, { merge = false } = {}) {
-  if (!payload || !payload.data) throw new Error("Archivo de copia de seguridad no válido");
-  Object.entries(payload.data).forEach(([key, value]) => {
-    if (value === null || value === undefined) return;
-    if (merge && Array.isArray(value)) {
-      const current = get(key, []);
-      set(key, [...current, ...value]);
-    } else if (merge && typeof value === "object" && !Array.isArray(value)) {
-      set(key, { ...get(key, {}), ...value });
-    } else {
-      set(key, value);
+  const problemas = validateBackupStructure(payload);
+  if (problemas.length) throw new Error("Archivo de copia de seguridad no válido: " + problemas.join(" "));
+
+  const resumen = {
+    registros: { ok: 0, fallidos: [] },
+    fotos: { ok: 0, fallidos: [] },
+    documentos: { ok: 0, fallidos: [] },
+  };
+
+  for (const [key, value] of Object.entries(payload.data)) {
+    if (value === null || value === undefined) continue;
+    try {
+      if (merge && Array.isArray(value)) {
+        const current = get(key, []);
+        await set(key, [...current, ...value]);
+      } else if (merge && typeof value === "object" && !Array.isArray(value)) {
+        await set(key, { ...get(key, {}), ...value });
+      } else {
+        await set(key, value);
+      }
+      resumen.registros.ok++;
+    } catch (e) {
+      console.warn("No se pudo restaurar el grupo de datos", key, e);
+      resumen.registros.fallidos.push(key);
     }
-  });
+  }
+
   // Restaura las fotos con el mismo id que tenían, para que las referencias
   // (fotoId) guardadas en comidas/diario sigan apuntando a la imagen correcta.
   for (const p of payload.photos || []) {
-    if (!p || !p.dataUrl) continue;
+    if (!p || !p.dataUrl) { if (p && p.id) resumen.fotos.fallidos.push(p.id); continue; }
     try {
       const { mime, buf } = CryptoEngine.dataUrlToBytes(p.dataUrl);
       const enc = await Auth.encryptBytesRaw(buf);
+      const { metaIv, metaData } = await encryptPhotoMeta({ dateISO: p.dateISO, nombre: p.nombre, mime });
       await Db.put("photos", {
         id: p.id,
-        dateISO: p.dateISO,
-        nombre: p.nombre,
-        mime,
+        metaIv,
+        metaData,
         thumbIv: enc.iv,
         thumbData: enc.data,
         sizeBytes: CryptoEngine.binaryByteLength(enc.iv) + CryptoEngine.binaryByteLength(enc.data),
         createdAt: p.createdAt || Date.now(),
       });
+      resumen.fotos.ok++;
     } catch (e) {
       console.warn("No se pudo restaurar una foto de la copia de seguridad", e);
+      resumen.fotos.fallidos.push(p.id || "?");
     }
   }
   // Restaura los documentos de analíticas con el mismo id, por la misma razón
   // que las fotos (las entradas de "Citas → Analíticas" guardan ese id).
   for (const d of payload.labDocs || []) {
-    if (!d || !d.dataUrl) continue;
+    if (!d || !d.dataUrl) { if (d && d.id) resumen.documentos.fallidos.push(d.id); continue; }
     try {
       const { mime, buf } = CryptoEngine.dataUrlToBytes(d.dataUrl);
       const enc = await Auth.encryptBytesRaw(buf);
       await Db.put("labDocs", { id: d.id, mime, iv: enc.iv, data: enc.data, createdAt: d.createdAt || Date.now() });
+      resumen.documentos.ok++;
     } catch (e) {
       console.warn("No se pudo restaurar un documento de analítica de la copia de seguridad", e);
+      resumen.documentos.fallidos.push(d.id || "?");
     }
   }
+  return resumen;
 }
 
 async function wipeAllData() {
@@ -980,6 +1174,10 @@ window.Store = {
   clearCache,
   isHydrated,
   migrateLegacyLocalStorage,
+  flushPending,
+  hasPendingWrites,
+  getPersistError,
+  retryFailedWrites,
   getStorageBreakdown,
   getProfile,
   saveProfile,
