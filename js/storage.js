@@ -737,7 +737,7 @@ function saveConsultQuestions(list) {
 
 // --- Ajustes (tema, recordatorios, etc.) ---
 function getSettings() {
-  return { tema: "auto", recordatorios: true, paleta: "sage", tamanoTexto: "normal", limiteAlmacenamientoMb: 500, ...get(KEYS.settings, {}) };
+  return { tema: "auto", recordatorios: true, paleta: "sage", tamanoTexto: "normal", limiteAlmacenamientoMb: 500, privacidadEstrictaOFF: true, ...get(KEYS.settings, {}) };
 }
 function saveSettings(partial) {
   const next = { ...getSettings(), ...partial };

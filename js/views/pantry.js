@@ -156,6 +156,13 @@ const ViewPantry = (() => {
     try {
       let product = cached;
       if (!product) {
+        if (Store.getSettings().privacidadEstrictaOFF) {
+          box.innerHTML = `<p class="text-sm">Tienes activado el modo de privacidad estricta: no se consulta a Open Food Facts (solo productos que ya tenías guardados). Puedes añadir este producto a mano, o desactivar el modo estricto en Mi perfil → Privacidad si quieres poder consultarlo.</p>
+            <button class="btn ghost small" id="goPrivacySettings">Ir a Privacidad</button>`;
+          const goBtn = document.getElementById("goPrivacySettings");
+          if (goBtn) goBtn.onclick = () => Router.navigate("perfil", "privacidad");
+          return;
+        }
         if (!navigator.onLine) {
           box.innerHTML = `<p class="text-sm">Sin conexión a internet ahora mismo: no se puede consultar Open Food Facts. Puedes añadir el producto a mano, o intentarlo cuando tengas WiFi o datos móviles.</p>`;
           return;

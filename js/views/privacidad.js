@@ -50,6 +50,15 @@ const ViewPrivacidad = (() => {
       </div>
 
       <div class="card">
+        <h3>Privacidad de las consultas externas</h3>
+        <p class="text-sm text-muted">Al escanear un código de barras, la app puede consultar la base de datos pública Open Food Facts. Esa consulta solo envía el número de código de barras, nada más: ningún síntoma, preferencia, foto ni dato personal viaja con ella. Aun así, es una conexión a internet que sale de tu dispositivo.</p>
+        <label class="row" style="align-items:center; gap:8px;">
+          <input type="checkbox" id="strictPrivacyChk" />
+          <span class="text-sm">Modo privacidad estricta (recomendado): no consultar nunca a Open Food Facts, solo usar productos que ya tengas guardados o añadirlos a mano.</span>
+        </label>
+      </div>
+
+      <div class="card">
         <h3>Almacenamiento</h3>
         <p class="text-sm text-muted">Desglose completo de cuánto ocupa cada tipo de dato en "Mi perfil" → Almacenamiento.</p>
         <button class="btn secondary" id="goStorageBtn">📊 Ver almacenamiento</button>
@@ -64,7 +73,26 @@ const ViewPrivacidad = (() => {
     document.getElementById("goStorageBtn").onclick = () => Router.navigate("perfil", "almacenamiento");
     renderFaceIdStatus();
     renderAutoLock();
+    renderStrictPrivacy();
     wireActions();
+  }
+
+  function renderStrictPrivacy() {
+    const chk = document.getElementById("strictPrivacyChk");
+    const settings = Store.getSettings();
+    chk.checked = settings.privacidadEstrictaOFF !== false;
+    chk.onchange = () => {
+      if (!chk.checked) {
+        const ok = confirm(
+          "Vas a permitir que la app consulte Open Food Facts al escanear un código de barras.\n\n" +
+          "Solo se envía el número de código de barras. Nunca se envían síntomas, preferencias, historial médico, fotografías ni ningún otro dato personal.\n\n" +
+          "¿Continuar?"
+        );
+        if (!ok) { chk.checked = true; return; }
+      }
+      Store.saveSettings({ privacidadEstrictaOFF: chk.checked });
+      UI.showToast(chk.checked ? "Privacidad estricta activada" : "Privacidad estricta desactivada");
+    };
   }
 
   async function renderFaceIdStatus() {
