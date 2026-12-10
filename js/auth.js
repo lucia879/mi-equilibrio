@@ -333,6 +333,7 @@ const Auth = (() => {
     await Db.clear("photos");
     await Db.clear("labDocs");
     await Db.clear("models");
+    clearFailedPasswordAttempts(); // el contador/espera de intentos fallidos no debe sobrevivir a un borrado integral
     if (window.Store && Store.clearCache) Store.clearCache();
     if (window.Photos && Photos.clearCache) Photos.clearCache();
   }

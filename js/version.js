@@ -1,9 +1,22 @@
 // Version e historial de cambios de la app, mostrados en Mi perfil >
 // Ajustes. Actualizar APP_VERSION/APP_RELEASE_DATE y anadir una entrada al
 // principio de APP_CHANGELOG en cada publicacion relevante.
-window.APP_VERSION = "2026.12.09e";
-window.APP_RELEASE_DATE = "9 de diciembre de 2026";
+window.APP_VERSION = "2026.12.10";
+window.APP_RELEASE_DATE = "10 de diciembre de 2026";
 window.APP_CHANGELOG = [
+  {
+    version: "2026.12.10",
+    notas: [
+      "OCR de analiticas resuelto de verdad: el paquete de idioma ya no se pasa a Tesseract.js como URL 'blob:' (incompatible con como construye internamente la URL de descarga); ahora el propio Service Worker de la app lo sirve como una URL normal, sin salir nunca del dispositivo. Probado de extremo a extremo con datos ficticios.",
+      "Corregido un fallo real que impedia que el Service Worker se registrara en la practica (se intentaba demasiado tarde, tras desbloquear la app): ya se registra correctamente, mejorando el uso sin conexion y el propio arreglo del OCR.",
+      "El documento PDF completo de una analitica (no solo la primera pagina) se guarda ahora cifrado en el dispositivo y se puede descargar entero desde 'Ver documento'; compatible con analiticas ya guardadas, que no tenian esta copia.",
+      "'Borrar todos tus datos' ahora limpia tambien la cache del navegador y restos antiguos de almacenamiento local, ademas de las bases de datos cifradas de siempre.",
+      "Galeria de fotos: ya no se descifran todas las fotos de golpe al abrirla (podia tardar y usar mucha memoria con miles de fotos); ahora solo se descifran las que se ven en pantalla, cargando el resto al hacer scroll. Con pocas fotos (lo habitual) no cambia nada.",
+      "Ajustes de diseño en iPhone: los botones redondos de la cabecera cumplen ya el tamaño tactil minimo recomendado (44x44), y las filas de pestañas/filtros que se desplazan lateralmente muestran un desvanecido en el borde para que se note que hay mas opciones.",
+      "El asistente ya recuerda la conversacion aunque la app se recargue en segundo plano (frecuente en iPhone); nuevo boton para empezar una conversacion nueva cuando quieras. Tambien prioriza, igual que ya hacia 'Que como hoy', los ingredientes de tu nevera que caducan pronto.",
+      "Revisadas dependencias de terceros (Tesseract.js, pdf.js, modelo de IA de alimentos) sin vulnerabilidades conocidas aplicables a las versiones usadas; confirmado por codigo y por trafico real que la app no envia ningun dato personal a ningun servidor salvo el codigo de barras al escanear productos (y solo si esta activado).",
+    ],
+  },
   {
     version: "2026.12.09e",
     notas: [

@@ -103,7 +103,10 @@ a { color: var(--accent); text-decoration: none; }
 .app-header .brand .leaf { font-size: 20px; }
 .header-actions { display: flex; gap: 8px; }
 .icon-btn {
-  width: 38px; height: 38px; border-radius: 50%;
+  /* 44x44 (antes 38x38): tamaño mínimo recomendado de objetivo táctil en
+     iOS/accesibilidad (Apple HIG, WCAG 2.5.5); revisión de diseño dic.
+     2026, sin cambiar nada más de su aspecto. */
+  width: 44px; height: 44px; border-radius: 50%;
   border: none; background: var(--surface-2); color: var(--text);
   display: flex; align-items: center; justify-content: center;
   font-size: 17px; cursor: pointer;
@@ -267,7 +270,16 @@ input[type="range"]::-webkit-slider-thumb {
   box-shadow: 0 1px 4px rgba(0,0,0,0.25);
 }
 
-.tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 12px; -ms-overflow-style: none; scrollbar-width: none; }
+/* Revisión de diseño/accesibilidad (dic. 2026): esta fila de pestañas/chips
+   se desplaza horizontalmente (overflow-x: auto) pero oculta la barra de
+   scroll a propósito (línea de abajo); en iPhone, sin esa barra visible, no
+   quedaba ninguna pista de que hay más opciones fuera de pantalla (p. ej.
+   "Desayuno" en los filtros de Alimentación) — el contenido SÍ era
+   accesible deslizando, pero nada lo indicaba. Se añade un desvanecido en
+   el borde derecho (máscara CSS, sin JavaScript) como pista visual de que
+   se puede seguir deslizando; es una mejora puramente visual, no cambia
+   ningún comportamiento ni estructura existente. */
+.tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 12px; -ms-overflow-style: none; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%); mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%); }
 .tabs::-webkit-scrollbar { display: none; }
 
 .recipe-card { display: flex; gap: 12px; }

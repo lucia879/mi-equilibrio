@@ -14,11 +14,52 @@
 // pequeños) — ver SPEC.md. Este motor de reglas con contexto conjunto es la
 // alternativa elegida.
 const ViewAsistente = (() => {
+  const DEFAULT_CONTEXT = { sintomas: null, comida: null, tiempoMax: null, metodo: null, caliente: null, soloTupper: null, excluir: [], incluir: [], mostrados: [], ultimaLista: [] };
+  // Cuántos mensajes como máximo se guardan entre sesiones: suficiente para
+  // que la conversación tenga continuidad real, sin dejar crecer el
+  // registro sin límite si se usa el asistente durante meses.
+  const MAX_SAVED_MESSAGES = 60;
   let messages = [];
   let opened = false;
   // Contexto de la conversación en curso: se combina (no se sustituye) con
   // cada mensaje nuevo, para poder responder a preguntas sucesivas.
-  let context = { sintomas: null, comida: null, tiempoMax: null, metodo: null, caliente: null, soloTupper: null, excluir: [], incluir: [], mostrados: [], ultimaLista: [] };
+  let context = { ...DEFAULT_CONTEXT };
+
+  // Mejora (auditoría dic. 2026, punto 9 "continuidad conversacional"):
+  // antes "messages"/"context" vivían solo en memoria de la pestaña, así
+  // que una recarga de página (iOS puede recargar una PWA en segundo plano
+  // para liberar memoria) borraba sin avisar toda la conversación. Ahora se
+  // guardan cifrados (Store.saveAssistantState) y se restauran al abrir.
+  function persistState() {
+    try {
+      Store.saveAssistantState({ messages: messages.slice(-MAX_SAVED_MESSAGES), context });
+    } catch (e) {
+      console.warn("No se pudo guardar el estado del asistente", e);
+    }
+  }
+
+  function restoreState() {
+    let saved = null;
+    try {
+      saved = Store.getAssistantState();
+    } catch (e) {
+      console.warn("No se pudo recuperar el estado del asistente", e);
+    }
+    if (saved && Array.isArray(saved.messages) && saved.messages.length) {
+      messages = saved.messages;
+      context = { ...DEFAULT_CONTEXT, ...(saved.context || {}) };
+      return true;
+    }
+    return false;
+  }
+
+  function resetConversation() {
+    messages = [];
+    context = { ...DEFAULT_CONTEXT };
+    Store.clearAssistantState();
+    messages.push({ from: "bot", text: "¡Hola! Cuéntame cómo te encuentras, qué tipo de comida necesitas y cuánto tiempo tienes, y te propongo opciones. Puedes seguir preguntando después (\"no tengo pescado\", \"dame otra\", \"prefiero algo caliente\")." });
+    renderMessages();
+  }
 
   const SYMPTOM_SYNONYMS = {
     hinchazon: ["hinchada", "hinchado", "hinchazón", "hinchazon", "inflamada", "inflamado"],
@@ -56,7 +97,10 @@ const ViewAsistente = (() => {
       <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
       <div class="row between" style="align-items:center;">
         <h2 style="margin:0;">🤖 Asistente de Mi Equilibrio</h2>
-        <button class="icon-btn" id="prefsBtn" title="Mis preferencias de alimentación">⚙️</button>
+        <div class="row" style="gap:4px;">
+          <button class="icon-btn" id="resetChatBtn" title="Empezar una conversación nueva">🗑️</button>
+          <button class="icon-btn" id="prefsBtn" title="Mis preferencias de alimentación">⚙️</button>
+        </div>
       </div>
       <p class="text-sm text-muted">Basado en reglas sobre tus propios datos (sin conexión a internet ni IA externa). No sustituye a tu equipo médico.</p>
       <div id="chatBox" class="col" style="max-height:48vh; overflow-y:auto; margin-bottom:10px;"></div>
@@ -84,9 +128,14 @@ const ViewAsistente = (() => {
     overlay.querySelectorAll(".quick-q").forEach((q) => (q.onclick = () => { document.getElementById("chatInput").value = q.textContent; send(); }));
     document.getElementById("saveLastBtn").onclick = saveLast;
     document.getElementById("viewFavBtn").onclick = openFavorites;
+    document.getElementById("resetChatBtn").onclick = () => {
+      if (confirm("¿Empezar una conversación nueva? Se olvidará lo hablado hasta ahora (no afecta a tus respuestas guardadas en 📌).")) resetConversation();
+    };
 
     if (!opened) {
-      messages.push({ from: "bot", text: "¡Hola! Cuéntame cómo te encuentras, qué tipo de comida necesitas y cuánto tiempo tienes, y te propongo opciones. Puedes seguir preguntando después (\"no tengo pescado\", \"dame otra\", \"prefiero algo caliente\")." });
+      if (!restoreState()) {
+        messages.push({ from: "bot", text: "¡Hola! Cuéntame cómo te encuentras, qué tipo de comida necesitas y cuánto tiempo tienes, y te propongo opciones. Puedes seguir preguntando después (\"no tengo pescado\", \"dame otra\", \"prefiero algo caliente\")." });
+      }
       opened = true;
     }
     renderMessages();
@@ -173,6 +222,7 @@ const ViewAsistente = (() => {
     messages.push({ from: "bot", text: reply, html });
     input.value = "";
     renderMessages();
+    persistState();
   }
 
   // --- Extracción conjunta de restricciones: analiza el mensaje completo
@@ -270,6 +320,18 @@ const ViewAsistente = (() => {
       .join("");
   }
 
+  // Mismo cálculo que usa la pantalla "¿Qué como hoy?" (js/views/pantry.js,
+  // diasHastaCaducidad): días que faltan hasta la fecha de caducidad de un
+  // producto de la despensa (negativo si ya caducó, null si no tiene fecha).
+  function diasHastaCaducidad(fechaISO) {
+    if (!fechaISO) return null;
+    const hoy = new Date();
+    hoy.setHours(0, 0, 0, 0);
+    const fecha = new Date(fechaISO + "T00:00:00");
+    if (isNaN(fecha.getTime())) return null;
+    return Math.round((fecha - hoy) / 86400000);
+  }
+
   // Heurística simple caliente/frío: no hay un campo explícito en los
   // datos, así que se infiere de los pasos de preparación.
   function pareceCaliente(r) {
@@ -309,17 +371,34 @@ const ViewAsistente = (() => {
 
     // Ingredientes mencionados como disponibles (incluir) o despensa real
     let pantryNote = "";
+    const urgentIds = new Set();
+    const pantryRelevance = new Map(); // id -> { matched, usaUrgente }, para el orden final
     if (context.usarDespensa || context.incluir.length) {
-      const pantryNames = Store.getPantry().map((p) => normalize(p.nombre));
+      const pantryItems = Store.getPantry();
+      const pantryNames = pantryItems.map((p) => normalize(p.nombre));
       const wanted = Array.from(new Set([...context.incluir, ...(context.usarDespensa ? pantryNames : [])]));
+      // Mejora (auditoría dic. 2026, punto 9 "integración con la despensa"):
+      // la pantalla "¿Qué como hoy?" (js/views/pantry.js) ya prioriza lo que
+      // caduca pronto; el asistente conversacional no lo hacía al usar "con
+      // lo que tengo en la nevera". Mismo criterio aquí (≤3 días) para que
+      // ambos caminos sean consistentes y no se desperdicie comida.
+      const urgentNames = context.usarDespensa
+        ? pantryItems.filter((p) => { const d = diasHastaCaducidad(p.caducidad); return d !== null && d <= 3; }).map((p) => normalize(p.nombre))
+        : [];
       if (wanted.length) {
         const scored = pool.map((r) => {
           const ingText = normalize(r.ing.join(" | "));
           const matched = wanted.filter((n) => ingText.includes(n));
-          return { r, matched: matched.length };
+          const usaUrgente = urgentNames.some((n) => ingText.includes(n));
+          return { r, matched: matched.length, usaUrgente };
         }).filter((x) => x.matched > 0);
         if (scored.length) {
-          pool = scored.sort((a, b) => b.matched - a.matched).map((x) => x.r);
+          scored.sort((a, b) => (Number(b.usaUrgente) - Number(a.usaUrgente)) || (b.matched - a.matched));
+          pool = scored.map((x) => x.r);
+          scored.forEach((x) => {
+            pantryRelevance.set(x.r.id, { matched: x.matched, usaUrgente: x.usaUrgente });
+            if (x.usaUrgente) urgentIds.add(x.r.id);
+          });
           pantryNote = context.usarDespensa ? " usando ingredientes de tu nevera/despensa" : "";
         }
       }
@@ -343,13 +422,31 @@ const ViewAsistente = (() => {
     // No repetir lo ya mostrado (solo en "dame otra")
     if (context.mostrados.length) pool = pool.filter((r) => !context.mostrados.includes(r.id));
 
-    pool.sort((a, b) => a.t - b.t);
+    // Hallazgo real (auditoría dic. 2026, punto 9 "integración con la
+    // despensa"): este sort por tiempo, al ser el último, borraba en
+    // silencio el orden de relevancia que ya se había calculado más arriba
+    // (cuántos ingredientes de la despensa usa cada receta, y si usa algo
+    // que caduca pronto) — "con lo que tengo en la nevera" acababa
+    // mostrando solo las 3 recetas MÁS RÁPIDAS entre las que coincidían,
+    // sin tener en cuenta cuál aprovechaba mejor la despensa. Se mantiene
+    // el tiempo como criterio único cuando no hay relevancia de despensa
+    // que preservar (comportamiento previo intacto en ese caso).
+    if (pantryRelevance.size) {
+      pool.sort((a, b) => {
+        const ra = pantryRelevance.get(a.id) || { matched: 0, usaUrgente: false };
+        const rb = pantryRelevance.get(b.id) || { matched: 0, usaUrgente: false };
+        return (Number(rb.usaUrgente) - Number(ra.usaUrgente)) || (rb.matched - ra.matched) || (a.t - b.t);
+      });
+    } else {
+      pool.sort((a, b) => a.t - b.t);
+    }
 
-    return { pool, pantryNote, tiempoRelajado, fueraDeTiempo };
+    return { pool, pantryNote, tiempoRelajado, fueraDeTiempo, urgentIds };
   }
 
-  function explainPick(r) {
+  function explainPick(r, urgentIds) {
     const motivos = [];
+    if (urgentIds && urgentIds.has(r.id)) motivos.push("usa algo de tu despensa que caduca pronto");
     if (context.sintomas && context.sintomas.length && r.estados.some((e) => context.sintomas.includes(e))) {
       motivos.push(`es una opción razonable con ${context.sintomas.join("/")}`);
     }
@@ -360,7 +457,7 @@ const ViewAsistente = (() => {
   }
 
   function respondRecipeQuery() {
-    const { pool, pantryNote, tiempoRelajado, fueraDeTiempo } = buildCandidates();
+    const { pool, pantryNote, tiempoRelajado, fueraDeTiempo, urgentIds } = buildCandidates();
     if (!pool.length) {
       // Reconoce que no tiene información/opciones suficientes en vez de inventar.
       const partes = [];
@@ -379,7 +476,7 @@ const ViewAsistente = (() => {
     }
     const picks = pool.slice(0, 3);
     context.ultimaLista = picks.map((r) => r.id);
-    const cards = picks.map((r) => ({ r, reason: explainPick(r) }));
+    const cards = picks.map((r) => ({ r, reason: explainPick(r, urgentIds) }));
     let intro = "Te propongo estas opciones" + pantryNote + ":";
     if (tiempoRelajado) intro = `No tengo nada en ${context.tiempoMax} min exactos, así que amplío un poco el tiempo:`;
     return {

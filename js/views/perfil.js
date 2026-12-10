@@ -189,12 +189,29 @@ const ViewPerfil = (() => {
       const lab = list.find((l) => l.id === b.dataset.viewDoc);
       if (!lab || !lab.documentoId) return;
       const dataUrl = await Store.getLabDocumentDataUrl(lab.documentoId);
+      const original = await Store.getLabDocumentOriginal(lab.documentoId);
       UI.openModal(`
         <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
         <h2>Documento de analítica</h2>
         ${dataUrl ? `<img src="${dataUrl}" style="width:100%; border-radius:12px;" />` : `<p class="text-sm text-muted">No se pudo cargar el documento.</p>`}
+        ${original
+          ? `<button type="button" class="btn secondary small" id="descargarPdfOriginalBtn" style="margin-top:8px;">📄 Descargar el PDF completo (todas las páginas)</button>`
+          : `<p class="text-sm text-muted" style="margin-top:8px;">Esto es solo la primera página, para vista rápida. Si el original era un PDF guardado antes de esta actualización, no se conservó completo; los PDF que adjuntes a partir de ahora se guardan íntegros y cifrados, y podrás descargarlos desde aquí.</p>`}
       `);
       document.getElementById("closeModalBtn").onclick = UI.closeModal;
+      const dlBtn = document.getElementById("descargarPdfOriginalBtn");
+      if (dlBtn && original) {
+        dlBtn.onclick = () => {
+          const url = URL.createObjectURL(original.blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = original.nombre || "analitica.pdf";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 2000);
+        };
+      }
     }));
   }
 
@@ -392,7 +409,8 @@ const ViewPerfil = (() => {
           unidad: document.getElementById(`fExtraUnidad${i}`).value.trim(),
         }))
         .filter((e) => e.nombre && e.valor !== "");
-      const documentoId = labDocDataUrl ? await Store.saveLabDocument(labDocDataUrl) : null;
+      const originalParaGuardar = lastAttachedFile && Ocr.isPdf(lastAttachedFile) ? lastAttachedFile : null;
+      const documentoId = labDocDataUrl ? await Store.saveLabDocument(labDocDataUrl, originalParaGuardar) : null;
       const entry = {
         fecha: document.getElementById("fFecha").value,
         calprotectina: document.getElementById("fCalp").value || null,

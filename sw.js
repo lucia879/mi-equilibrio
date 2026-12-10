@@ -1,4 +1,4 @@
-const CACHE_VERSION = "mec-v16";
+const CACHE_VERSION = "mec-v17";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
@@ -81,9 +81,61 @@ function isModelAsset(req) {
   return new URL(req.url).pathname.includes("/models/");
 }
 
+// --- Paquete de idioma de OCR, servido sin URL blob: ---
+// Tesseract.js construye la URL de descarga como "<langPath>/<idioma>.traineddata",
+// algo incompatible con una URL blob: (no se le puede añadir una ruta por
+// detrás: es un identificador opaco, no una ruta real) — causa real,
+// confirmada leyendo el propio código de Tesseract.js, de que el OCR no
+// podía cargar nunca el paquete de idioma (ver LIMITACIONES.md). La app ya
+// descarga y descifra ese paquete por su cuenta (IndexedDB, cifrado); en
+// vez de dárselo a Tesseract como blob, se lo manda a ESTE Service Worker
+// (los bytes ya descifrados, nunca el paquete sin usar) y este responde a
+// una URL REAL de este mismo origen con esos bytes directamente — sin
+// tocar la red ni ningún servicio externo, cumpliendo "recursos locales
+// compatibles, sin servicios externos". Los bytes solo viven en memoria de
+// este Service Worker (nunca en Cache Storage ni en disco) y se pierden en
+// cuanto el Service Worker se reinicia, algo normal: si pasa a mitad de un
+// reconocimiento, la app ya reintenta una vez con un worker nuevo (ver
+// js/ocr.js → resetWorker/recognize), que vuelve a mandar los bytes.
+const OCR_LANG_SCOPE_PATH = "__ocr_lang__";
+const ocrLangData = new Map();
+
+function isOcrLangRequest(url) {
+  return url.pathname.includes("/" + OCR_LANG_SCOPE_PATH + "/");
+}
+
+self.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data) return;
+  if (data.type === "mieq-clear-ocr-lang") {
+    ocrLangData.clear(); // borrado integral (Mi perfil → Privacidad → Borrar todo): nada propio debe quedar, aunque esto no sea un dato personal
+    return;
+  }
+  if (data.type !== "mieq-ocr-lang-data") return;
+  const port = event.ports && event.ports[0];
+  try {
+    ocrLangData.set(data.lang, data.buffer);
+    if (port) port.postMessage({ ok: true });
+  } catch (e) {
+    if (port) port.postMessage({ ok: false, error: String(e) });
+  }
+});
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
+
+  const url = new URL(req.url);
+  if (isOcrLangRequest(url)) {
+    const lang = url.pathname.split("/" + OCR_LANG_SCOPE_PATH + "/")[1].replace(/\.traineddata(\.gz)?$/, "");
+    const buf = ocrLangData.get(lang);
+    event.respondWith(
+      buf
+        ? new Response(buf, { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(buf.byteLength) } })
+        : new Response("No cargado todavía", { status: 404 })
+    );
+    return;
+  }
   if (isModelAsset(req)) return; // sin interceptar: va directo a la red, sin pasar por caches.match/put
 
   event.respondWith(

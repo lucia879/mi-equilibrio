@@ -39,7 +39,8 @@ const Ocr = (() => {
   let tesseractModule = null;
   let cachedWorker = null;
   let workerReadyPromise = null;
-  let activeLangBlobUrl = null;
+  // Debe coincidir exactamente con OCR_LANG_SCOPE_PATH en sw.js.
+  const OCR_LANG_SCOPE_PATH = "__ocr_lang__";
 
   async function ensureTesseract() {
     if (tesseractModule) return tesseractModule;
@@ -93,14 +94,60 @@ const Ocr = (() => {
     await resetWorker();
   }
 
-  async function getLangBlobUrl() {
+  // Espera a que el Service Worker de la app controle esta pestaña (hace
+  // falta para poder interceptar la petición del paquete de idioma, ver
+  // más abajo). En una pestaña ya abierta desde antes casi siempre está
+  // controlada al instante; en la primerísima visita tras instalar el
+  // Service Worker puede tardar un momento en tomar el control
+  // (`clients.claim()` en su evento "activate").
+  async function getServiceWorkerController() {
+    if (!("serviceWorker" in navigator)) return null;
+    await navigator.serviceWorker.ready;
+    if (navigator.serviceWorker.controller) return navigator.serviceWorker.controller;
+    return await new Promise((resolve) => {
+      const onChange = () => {
+        navigator.serviceWorker.removeEventListener("controllerchange", onChange);
+        resolve(navigator.serviceWorker.controller);
+      };
+      navigator.serviceWorker.addEventListener("controllerchange", onChange);
+      setTimeout(() => {
+        navigator.serviceWorker.removeEventListener("controllerchange", onChange);
+        resolve(navigator.serviceWorker.controller);
+      }, 3000);
+    });
+  }
+
+  function postToServiceWorker(controller, msg, transfer) {
+    return new Promise((resolve, reject) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = (e) => {
+        if (e.data && e.data.ok) resolve(e.data);
+        else reject(new Error((e.data && e.data.error) || "No se pudo comunicar con el Service Worker."));
+      };
+      controller.postMessage(msg, [channel.port2, ...(transfer || [])]);
+    });
+  }
+
+  // Tesseract.js pide el paquete de idioma construyendo él mismo la URL
+  // "<langPath>/<idioma>.traineddata" y haciendo fetch() de esa URL — algo
+  // incompatible con una URL blob: (causa real y confirmada de que el OCR
+  // no cargaba nunca el idioma, ver LIMITACIONES.md). En vez de eso, se le
+  // pasan los bytes YA DESCIFRADOS al Service Worker de la app (por
+  // mensaje, nunca por red) y se le da como langPath una URL real de este
+  // mismo origen que ese Service Worker intercepta y responde él mismo con
+  // esos bytes — sin tocar la red ni ningún servicio externo.
+  async function prepareLangForServiceWorker(lang) {
+    const controller = await getServiceWorkerController();
+    if (!controller) {
+      throw new Error("El Service Worker de la app todavía no está activo en esta pestaña. Cierra y vuelve a abrir la app (o recarga la página) una vez, y vuelve a intentarlo.");
+    }
     const rec = await Db.get("models", LANGDATA_ID);
     if (!rec) throw new Error("El reconocimiento de texto no está activado todavía.");
     const buf = await Auth.decryptBytesRaw(rec.iv, rec.data);
     const hash = await CryptoEngine.sha256Hex(buf);
     if (hash !== rec.hash) throw new Error("El paquete de idioma guardado parece dañado; desactívalo y actívalo de nuevo.");
-    const blob = new Blob([buf], { type: "application/octet-stream" });
-    return URL.createObjectURL(blob);
+    await postToServiceWorker(controller, { type: "mieq-ocr-lang-data", lang, buffer: buf }, [buf]);
+    return new URL(OCR_LANG_SCOPE_PATH + "/", document.baseURI).toString().replace(/\/$/, "");
   }
 
   async function ensureWorker() {
@@ -108,26 +155,16 @@ const Ocr = (() => {
     if (!workerReadyPromise) {
       workerReadyPromise = (async () => {
         const mod = await ensureTesseract();
-        const langBlobUrl = await getLangBlobUrl();
+        const langPath = await prepareLangForServiceWorker("spa");
         const worker = await mod.createWorker("spa", 1, {
           workerPath: WORKER_URL,
           corePath: CORE_URL,
-          langPath: langBlobUrl,
+          langPath,
+          gzip: false, // el paquete vendorizado en este repositorio no viene comprimido en .gz
           workerBlobURL: false, // evita el patrón Worker(Blob) y así no hace falta tocar la CSP
           cacheMethod: "none", // esta app ya gestiona su propio almacenamiento cifrado; que Tesseract no cree el suyo
           logger: () => {},
         });
-        // Antes se revocaba el blob URL justo aquí, nada más crear el
-        // worker. Fallo real (auditoría externa, dic. 2026, "TypeError:
-        // Failed to fetch"): Tesseract.js carga el paquete de idioma desde
-        // su propio hilo de Worker, y esa carga puede no haber terminado
-        // de verdad en el instante exacto en que esta promesa se resuelve
-        // (o puede reintentarse/recargarse más adelante); revocar el blob
-        // demasiado pronto lo deja inválido para esa carga. Ahora se
-        // conserva en `activeLangBlobUrl` mientras el worker esté vivo, y
-        // solo se revoca al borrar el modelo o reemplazar el worker (ver
-        // deleteModel), nunca mientras pueda seguir haciendo falta.
-        activeLangBlobUrl = langBlobUrl;
         cachedWorker = worker;
         return worker;
       })();
@@ -179,7 +216,6 @@ const Ocr = (() => {
     }
     cachedWorker = null;
     workerReadyPromise = null;
-    if (activeLangBlobUrl) { try { URL.revokeObjectURL(activeLangBlobUrl); } catch (e) { /* no crítico */ } activeLangBlobUrl = null; }
   }
 
   // file: objeto File (de un <input type="file">), foto o PDF.

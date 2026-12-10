@@ -48,9 +48,23 @@
 
   function registerServiceWorker() {
     if ("serviceWorker" in navigator) {
-      window.addEventListener("load", () => {
+      // Bug real encontrado y corregido (dic. 2026): esto se llama desde
+      // init(), que no se ejecuta hasta que la usuaria termina de
+      // desbloquear la app — momento en el que el evento "load" de la
+      // página casi siempre YA ha pasado (la carga inicial de recursos
+      // tarda segundos; desbloquear a mano tarda más). Un
+      // addEventListener("load", ...) añadido DESPUÉS de que "load" ya
+      // ocurrió nunca se dispara: el Service Worker no llegaba a
+      // registrarse casi nunca en la práctica, lo que afectaba tanto al
+      // funcionamiento sin conexión como a cualquier función que dependa
+      // de él (p. ej. el nuevo mecanismo de carga del idioma de OCR, ver
+      // sw.js). Ahora se registra de inmediato si la página ya terminó de
+      // cargar, y si no, en cuanto termine.
+      const register = () => {
         navigator.serviceWorker.register("./sw.js").catch((e) => console.warn("No se pudo registrar el service worker", e));
-      });
+      };
+      if (document.readyState === "complete") register();
+      else window.addEventListener("load", register);
       // Cuando una nueva versión toma el control (tras actualizar en segundo
       // plano), avisa y ofrece recargar: así la actualización nunca es
       // silenciosa ni cambia el comportamiento a mitad de uso sin avisar.

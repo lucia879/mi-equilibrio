@@ -44,6 +44,7 @@ const KEYS = {
   cycle: "cycle", // calendario menstrual opcional
   scannedProducts: "scannedProducts", // caché de productos consultados (código de barras)
   recipeBook: "recipeBook", // recetario personal derivado de valoraciones
+  assistantState: "assistantState", // conversación y contexto en curso del asistente (ver js/views/asistente.js)
 };
 
 function readRaw(key) {
@@ -202,7 +203,10 @@ async function getStorageBreakdown() {
   for (const m of models) modelosBytes += m.sizeBytes || 0;
 
   let documentosBytes = 0;
-  for (const d of labDocs) documentosBytes += CryptoEngine.binaryByteLength(d.iv) + CryptoEngine.binaryByteLength(d.data);
+  for (const d of labDocs) {
+    documentosBytes += CryptoEngine.binaryByteLength(d.iv) + CryptoEngine.binaryByteLength(d.data);
+    if (d.originalData) documentosBytes += CryptoEngine.binaryByteLength(d.originalIv) + CryptoEngine.binaryByteLength(d.originalData) + CryptoEngine.binaryByteLength(d.originalMetaIv) + CryptoEngine.binaryByteLength(d.originalMetaData);
+  }
 
   const estimate = await Db.estimateUsage();
   const medidoTotal = registrosBytes + recetasBytes + cacheBytes + fotosBytes + fotosOriginalesBytes + modelosBytes + documentosBytes;
@@ -822,18 +826,40 @@ async function deleteLabResult(id) {
 // --- Documentos de analíticas: foto/imagen del informe, cifrada, en su
 // propio almacén IndexedDB "labDocs" (NO el "photos" de fotos de comida,
 // que usa la Galería). Mismo patrón que savePhoto/getPhotoDataUrl/deletePhoto. ---
-async function saveLabDocument(dataUrl) {
+// originalFile (opcional): el archivo PDF exactamente tal como se adjuntó,
+// sin tocar — antes esta función solo guardaba la miniatura de la primera
+// página (comprimida a ~220KB, usada para la vista previa y el OCR), y el
+// PDF original se descartaba por completo: si tenía varias páginas o
+// cualquier detalle fuera de esa primera página, se perdía para siempre.
+// Corregido (dic. 2026): cuando lo adjuntado es un PDF, se cifra y conserva
+// TAMBIÉN el archivo completo, sin perder calidad ni páginas, cifrado igual
+// que el resto de documentos (AES-GCM) y con su nombre cifrado aparte
+// (mismo patrón que encryptPhotoMeta). Es opcional y retrocompatible: un
+// documento guardado antes de este cambio (o una foto, no un PDF) sigue
+// teniendo solo la miniatura, exactamente como hasta ahora.
+async function saveLabDocument(dataUrl, originalFile) {
   if (!dataUrl) return null;
   const { mime, buf } = CryptoEngine.dataUrlToBytes(dataUrl);
   const enc = await Auth.encryptBytesRaw(buf);
   const id = uid();
-  await Db.put("labDocs", {
+  const rec = {
     id,
     mime,
     iv: enc.iv,
     data: enc.data,
     createdAt: Date.now(),
-  });
+  };
+  if (originalFile) {
+    const originalBuf = await originalFile.arrayBuffer();
+    const originalEnc = await Auth.encryptBytesRaw(originalBuf);
+    const metaBlob = await Auth.encryptRecord({ nombre: originalFile.name || "analitica.pdf", mime: originalFile.type || "application/pdf" });
+    rec.originalIv = originalEnc.iv;
+    rec.originalData = originalEnc.data;
+    rec.originalMetaIv = metaBlob.iv;
+    rec.originalMetaData = metaBlob.data;
+    rec.originalSizeBytes = originalBuf.byteLength;
+  }
+  await Db.put("labDocs", rec);
   return id;
 }
 
@@ -843,6 +869,26 @@ async function getLabDocumentDataUrl(id) {
   if (!rec) return null;
   const buf = await Auth.decryptBytesRaw(rec.iv, rec.data);
   return CryptoEngine.bytesToDataUrl(buf, rec.mime || "image/jpeg");
+}
+
+// Devuelve el PDF ORIGINAL completo (todas sus páginas, sin comprimir ni
+// recortar) si se conservó al guardarlo, o null si este documento no tiene
+// original guardado (fotos, o documentos guardados antes de esta mejora).
+async function getLabDocumentOriginal(id) {
+  if (!id) return null;
+  const rec = await Db.get("labDocs", id);
+  if (!rec || !rec.originalIv || !rec.originalData) return null;
+  const buf = await Auth.decryptBytesRaw(rec.originalIv, rec.originalData);
+  let nombre = "analitica.pdf";
+  let mime = "application/pdf";
+  if (rec.originalMetaIv && rec.originalMetaData) {
+    try {
+      const meta = await Auth.decryptRecord(rec.originalMetaIv, rec.originalMetaData);
+      nombre = meta.nombre || nombre;
+      mime = meta.mime || mime;
+    } catch (e) { /* si no se puede descifrar el nombre, se usa el genérico */ }
+  }
+  return { blob: new Blob([buf], { type: mime }), nombre, mime };
 }
 
 async function deleteLabDocument(id) {
@@ -974,6 +1020,23 @@ function saveSettings(partial) {
   return next;
 }
 
+// --- Estado del asistente (conversación + contexto en curso) ---
+// Mejora pedida explícitamente (auditoría dic. 2026, punto 9: "continuidad
+// conversacional"): antes vivía solo en variables de módulo de
+// js/views/asistente.js, así que una recarga de página (frecuente en iOS,
+// que puede recargar una PWA en segundo plano para liberar memoria) borraba
+// sin avisar toda la conversación y lo ya detectado ("tengo hinchazón",
+// "sin pescado"...). Ahora se guarda cifrado como cualquier otro dato.
+function getAssistantState() {
+  return get(KEYS.assistantState, null);
+}
+function saveAssistantState(state) {
+  set(KEYS.assistantState, state);
+}
+function clearAssistantState() {
+  set(KEYS.assistantState, null);
+}
+
 // --- Copia de seguridad: exportar / importar todo ---
 // Incluye también las fotos (descifradas de su almacén propio y vueltas a
 // cifrar, junto con el resto, bajo la contraseña de la copia de seguridad),
@@ -996,11 +1059,19 @@ async function exportBackup() {
   );
   const labDocRecords = await Db.getAll("labDocs");
   const labDocs = await Promise.all(
-    labDocRecords.map(async (d) => ({
-      id: d.id,
-      createdAt: d.createdAt,
-      dataUrl: await getLabDocumentDataUrl(d.id),
-    }))
+    labDocRecords.map(async (d) => {
+      const base = { id: d.id, createdAt: d.createdAt, dataUrl: await getLabDocumentDataUrl(d.id) };
+      const original = await getLabDocumentOriginal(d.id);
+      if (original) {
+        base.originalDataUrl = await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.readAsDataURL(original.blob);
+        });
+        base.originalNombre = original.nombre;
+      }
+      return base;
+    })
   );
   return {
     app: "Mi Equilibrio Crohn",
@@ -1151,7 +1222,18 @@ async function importBackup(payload, { merge = false } = {}) {
     try {
       const { mime, buf } = CryptoEngine.dataUrlToBytes(d.dataUrl);
       const enc = await Auth.encryptBytesRaw(buf);
-      await Db.put("labDocs", { id: d.id, mime, iv: enc.iv, data: enc.data, createdAt: d.createdAt || Date.now() });
+      const rec = { id: d.id, mime, iv: enc.iv, data: enc.data, createdAt: d.createdAt || Date.now() };
+      if (d.originalDataUrl) {
+        const original = CryptoEngine.dataUrlToBytes(d.originalDataUrl);
+        const originalEnc = await Auth.encryptBytesRaw(original.buf);
+        const metaBlob = await Auth.encryptRecord({ nombre: d.originalNombre || "analitica.pdf", mime: original.mime || "application/pdf" });
+        rec.originalIv = originalEnc.iv;
+        rec.originalData = originalEnc.data;
+        rec.originalMetaIv = metaBlob.iv;
+        rec.originalMetaData = metaBlob.data;
+        rec.originalSizeBytes = original.buf.byteLength;
+      }
+      await Db.put("labDocs", rec);
       resumen.documentos.ok++;
     } catch (e) {
       console.warn("No se pudo restaurar un documento de analítica de la copia de seguridad", e);
@@ -1161,8 +1243,33 @@ async function importBackup(payload, { merge = false } = {}) {
   return resumen;
 }
 
+// Auditoría externa, dic. 2026: "el borrado integral debe limpiar TODOS los
+// almacenes, claves y cachés propios". Auth.wipeEverything() ya limpiaba
+// los 5 almacenes de IndexedDB (records/photos/keys/models/labDocs) y la
+// caché en memoria, pero quedaban 3 sitios propios de la app sin tocar,
+// que esta función ahora también limpia: 1) cualquier resto en
+// localStorage sin migrar de la versión anterior (antes de que existiera
+// el cifrado), 2) el contador de intentos fallidos/espera (ya cubierto en
+// Auth.wipeEverything), 3) la caché de Cache Storage que usa el Service
+// Worker (sw.js) para funcionar sin conexión — son solo archivos de la
+// propia app (HTML/JS/CSS/iconos), nunca datos personales, pero son un
+// almacén propio igualmente y debe poder volver a quedar como recién
+// instalada. Nada de esto toca otras webs ni otros orígenes: solo lo que
+// esta app ha guardado en este navegador.
 async function wipeAllData() {
-  await Auth.wipeEverything(); // borra claves, registros y fotos de IndexedDB, y limpia la caché
+  await Auth.wipeEverything(); // borra las claves, los 5 almacenes de IndexedDB y la caché en memoria
+  try {
+    for (const k of Object.values(KEYS)) localStorage.removeItem(DB_PREFIX + k);
+  } catch (e) { /* localStorage no disponible o bloqueado: no es crítico, no hay datos cifrados ahí */ }
+  if ("caches" in window) {
+    try {
+      const cacheKeys = await caches.keys();
+      await Promise.all(cacheKeys.map((k) => caches.delete(k)));
+    } catch (e) { /* mejor esfuerzo: no hay datos personales en esta caché */ }
+  }
+  if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+    try { navigator.serviceWorker.controller.postMessage({ type: "mieq-clear-ocr-lang" }); } catch (e) { /* no crítico */ }
+  }
 }
 
 window.Store = {
@@ -1228,6 +1335,7 @@ window.Store = {
   deleteLabResult,
   saveLabDocument,
   getLabDocumentDataUrl,
+  getLabDocumentOriginal,
   deleteLabDocument,
   getExerciseLog,
   logExerciseCompleted,
@@ -1255,6 +1363,9 @@ window.Store = {
   saveConsultQuestions,
   getSettings,
   saveSettings,
+  getAssistantState,
+  saveAssistantState,
+  clearAssistantState,
   savePhoto,
   getPhotoDataUrl,
   deletePhoto,
