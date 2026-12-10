@@ -118,12 +118,51 @@ const ViewRegistrar = (() => {
       const fecha = document.getElementById("fFecha").value || Store.todayISO();
       ev.target.disabled = true;
       const fotoId = fotoDataUrl ? await Store.savePhoto(fotoDataUrl, { nombre, dateISO: fecha }) : null;
-      const meal = Store.addDailyMeal({ slot, nombre, estado: "registrada", fotoId, hora: new Date().toTimeString().slice(0, 5) }, fecha);
-      Store.addDiaryEntry({ fecha, comidas: `${nombre}. ${ingredientes} ${coccion ? "(" + coccion + ")" : ""}`.trim(), fotoId, mealId: meal.id });
-      UI.closeModal();
-      UI.showToast(fecha === Store.todayISO() ? "Comida registrada" : `Comida registrada el ${fecha}`);
+      // Estimación nutricional local (punto 2): se calcula UNA vez, al
+      // guardar, y se adjunta tanto a la comida como a la entrada del
+      // diario, para que el resto de la app (informe diario/semanal,
+      // "Tu equilibrio de hoy", el asistente) lea siempre el mismo valor
+      // en vez de recalcularlo de formas distintas en cada sitio.
+      const nutritionEstimate = window.Nutrition ? Nutrition.estimateMeal({ nombre, ingredientes, coccion }) : null;
+      const meal = Store.addDailyMeal({ slot, nombre, estado: "registrada", fotoId, hora: new Date().toTimeString().slice(0, 5), nutritionEstimate }, fecha);
+      Store.addDiaryEntry({ fecha, comidas: `${nombre}. ${ingredientes} ${coccion ? "(" + coccion + ")" : ""}`.trim(), fotoId, mealId: meal.id, nutritionEstimate });
       if (Router.getCurrentTab() === "dia") Router.render();
+      showMealResultPanel(nombre, nutritionEstimate, fecha);
     };
+  }
+
+  // Valoración mostrada INMEDIATAMENTE después de registrar una comida
+  // (punto 2): nutrición estimada + aspectos positivos/mejoras +
+  // consideraciones digestivas según el estado actual, todo calculado en
+  // el dispositivo a partir de js/nutrition.js. Si no se reconoce ningún
+  // ingrediente, lo dice honestamente en vez de inventar una cifra.
+  function showMealResultPanel(nombre, estimate, fecha) {
+    if (!estimate) { UI.showToast("Comida registrada"); return; }
+    const foodKey = window.DailyAnalysis ? DailyAnalysis.foodKeyFor(fecha) : "mantenimiento";
+    const notes = window.Nutrition ? Nutrition.digestiveNotes(estimate, foodKey) : { positivos: [], mejoras: [], disclaimer: "" };
+    const macroRow = (label, value) => `<div class="row between text-sm"><span>${label}</span><span class="text-muted">${value} g</span></div>`;
+    UI.openModal(`
+      <button class="icon-btn modal-close" id="closeResultBtn">✕</button>
+      <h2>Comida registrada</h2>
+      <p class="text-sm text-muted">${UI.escapeHtml(nombre)}</p>
+      ${estimate.items.length ? `
+        <div class="card flat">
+          <h3 style="margin-top:0;">Valoración nutricional estimada</h3>
+          <p class="text-center" style="font-size:28px; font-weight:800; margin:4px 0;">${estimate.totals.kcal} kcal</p>
+          ${macroRow("Proteína", estimate.totals.prot)}
+          ${macroRow("Grasa", estimate.totals.grasa)}
+          ${macroRow("Hidratos", estimate.totals.cho)}
+          ${macroRow("Fibra", estimate.totals.fibra)}
+          <p class="text-sm text-muted" style="margin-top:8px;">Reconocido: ${estimate.items.map((i) => UI.escapeHtml(i.n) + (i.generic ? " (aprox.)" : "")).join(", ")}.${estimate.unmatched.length ? ` Sin datos nutricionales para: ${estimate.unmatched.map((u) => UI.escapeHtml(u)).join(", ")} (no se incluye en la suma).` : ""}</p>
+        </div>
+        ${notes.positivos.length ? `<div class="card flat"><h3 style="margin-top:0;">👍 Aspectos positivos</h3><ul>${notes.positivos.map((p) => `<li>${UI.escapeHtml(p)}</li>`).join("")}</ul></div>` : ""}
+        ${notes.mejoras.length ? `<div class="card flat"><h3 style="margin-top:0;">💡 Posibles mejoras / consideraciones digestivas</h3><ul>${notes.mejoras.map((p) => `<li>${UI.escapeHtml(p)}</li>`).join("")}</ul></div>` : ""}
+        <p class="text-sm text-muted">${UI.escapeHtml(notes.disclaimer)}</p>
+      ` : `<p class="text-sm text-muted">No se ha podido estimar la nutrición de esta comida (ningún ingrediente de la lista se ha reconocido). Describir los ingredientes con algo más de detalle la próxima vez ayuda a que esto funcione.</p>`}
+      <button class="btn" id="closeResultBtn2" style="margin-top:8px;">Entendido</button>
+    `);
+    document.getElementById("closeResultBtn").onclick = UI.closeModal;
+    document.getElementById("closeResultBtn2").onclick = UI.closeModal;
   }
 
   async function renderAiBox(file) {
@@ -155,21 +194,36 @@ const ViewRegistrar = (() => {
     box.innerHTML = `<p class="text-sm text-muted">Analizando foto…</p>`;
     try {
       // Se analiza la foto ORIGINAL (sin comprimir todavía) para que el
-      // reconocimiento tenga el máximo detalle disponible.
+      // reconocimiento tenga el máximo detalle disponible. predictRegions
+      // combina la imagen completa con varios cuadrantes para aproximar el
+      // reconocimiento de más de un alimento en la misma foto (ver
+      // js/ai-food.js); si por lo que sea no da nada, se prueba con el
+      // análisis simple de toda la imagen como respaldo.
       const img = await UI.fileToImage(file);
-      const top = await AiFood.predict(img);
+      let top = await AiFood.predictRegions(img);
+      if (!top || !top.length) top = await AiFood.predict(img);
       if (!top || !top.length) {
         box.innerHTML = "";
         return;
       }
       box.innerHTML = `
-        <p class="text-sm text-muted" style="margin:4px 0 2px;">¿Es esto? (sugerencia automática, revisa y corrige)</p>
+        <p class="text-sm text-muted" style="margin:4px 0 2px;">¿Es esto? Toca para usar como nombre del plato, o "+" para añadirlo a los ingredientes (revisa y corrige siempre):</p>
         <div class="col" style="flex-direction:row; flex-wrap:wrap; gap:6px;">
-          ${top.map((t, i) => `<button type="button" class="btn ghost small ai-sugg" data-i="${i}"${t.labelOriginal ? ` title="Nombre original: ${t.labelOriginal}"` : ""}>${t.label.split(",")[0]}${t.labelOriginal ? ` <span class="text-muted" style="font-size:0.85em;">(${t.labelOriginal})</span>` : ""}</button>`).join("")}
+          ${top.map((t, i) => `<span class="row" style="gap:2px;">
+            <button type="button" class="btn ghost small ai-sugg" data-i="${i}"${t.labelOriginal ? ` title="Nombre original: ${t.labelOriginal}"` : ""}>${t.label.split(",")[0]}${t.labelOriginal ? ` <span class="text-muted" style="font-size:0.85em;">(${t.labelOriginal})</span>` : ""}</button>
+            <button type="button" class="btn ghost small ai-sugg-add" data-i="${i}" title="Añadir a ingredientes">+</button>
+          </span>`).join("")}
         </div>`;
       box.querySelectorAll(".ai-sugg").forEach((btn) => {
         btn.onclick = () => {
           document.getElementById("fNombre").value = top[Number(btn.dataset.i)].label.split(",")[0];
+        };
+      });
+      box.querySelectorAll(".ai-sugg-add").forEach((btn) => {
+        btn.onclick = () => {
+          const ta = document.getElementById("fIngredientes");
+          const label = top[Number(btn.dataset.i)].label.split(",")[0];
+          ta.value = ta.value ? `${ta.value}, ${label}` : label;
         };
       });
     } catch (e) {

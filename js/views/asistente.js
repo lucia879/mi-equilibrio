@@ -8,11 +8,21 @@
 // mejoría, y reconoce explícitamente cuándo no tiene información suficiente
 // en vez de inventar una respuesta.
 //
-// Nota de diseño (2026-12, revisión integral): se investigó un LLM local
-// (WebLLM/transformers.js) para esto; se descartó por fragilidad real en
+// Nota de diseño (2026-12, revisión integral; reconfirmado en la revisión
+// posterior "foco en IA"): se investigó un LLM local (WebLLM/
+// transformers.js) para esto; se descartó por fragilidad real en
 // Safari/iOS (cuelgues y recargas documentados con modelos incluso
-// pequeños) — ver SPEC.md. Este motor de reglas con contexto conjunto es la
-// alternativa elegida.
+// pequeños) — ver SPEC.md. Al revisar de nuevo esta decisión, los informes
+// públicos de WebKit de 2026 siguen describiendo el mismo problema (Safari
+// iOS impone un límite de memoria de página mucho más estricto que
+// Android/escritorio —no es un límite físico del dispositivo— y recarga
+// la pestaña durante la inferencia incluso con modelos pequeños); la
+// investigación más reciente que promete reducir ese consumo de memoria
+// sigue siendo un prototipo académico, no una librería lista para usar en
+// una app de salud donde la estabilidad es prioritaria. Este motor de
+// reglas con contexto conjunto, ampliado en esta revisión (nutrición,
+// análisis diario, patrones), es la alternativa elegida mientras eso no
+// cambie.
 const ViewAsistente = (() => {
   const DEFAULT_CONTEXT = { sintomas: null, comida: null, tiempoMax: null, metodo: null, caliente: null, soloTupper: null, excluir: [], incluir: [], mostrados: [], ultimaLista: [] };
   // Cuántos mensajes como máximo se guardan entre sesiones: suficiente para
@@ -519,6 +529,19 @@ const ViewAsistente = (() => {
     if (alarmas.length) return respondAlarma(alarmas);
 
     const norm = normalize(rawText);
+
+    // 0) Preguntas sobre la nutrición/valoración de una comida o del día
+    // (punto 4, "consultar mis registros locales"): se comprueban ANTES de
+    // interpretar el mensaje como una petición de receta, para que "¿cómo
+    // ha ido mi desayuno?" no se confunda con "quiero desayuno".
+    if (/como (ha ido|ha sido|ha estado|me ha sentado) mi|que tal (mi|el|la)|evalua mi/.test(norm)) {
+      const r = respondMealEval(norm);
+      if (r) return r;
+    }
+    if (/cuantas calorias|cuanto llevo hoy|balance de hoy|como va mi dia|que tal mi dia|mi equilibrio|resumen de hoy|que he comido hoy/.test(norm)) {
+      return respondDaySummary();
+    }
+
     const patch = extractConstraints(norm);
     mergeContext(patch);
 
@@ -607,28 +630,53 @@ const ViewAsistente = (() => {
     };
   }
 
+  // Mejora (revisión "foco en IA", punto 5 "aprendizaje personalizado"):
+  // antes comparaba el diario contra una lista fija de ~18 palabras; ahora
+  // usa js/daily-analysis.js, que reconoce cualquiera de los ~140
+  // alimentos de la base nutricional y combina el diario digestivo con las
+  // valoraciones puntuales de comidas ("¿Cómo te ha sentado?"). Sigue sin
+  // presentar esto como una intolerancia confirmada, solo como coincidencia.
   function respondPatterns() {
-    const entries = Store.getDiaryEntries();
-    const FOOD_KEYWORDS = ["leche", "lácteos", "queso", "pan", "trigo", "gluten", "legumbres", "picante", "fritos",
-      "alcohol", "café", "cebolla", "col", "brócoli", "huevo", "azúcar", "embutido"];
-    const tally = {};
-    FOOD_KEYWORDS.forEach((k) => (tally[k] = { bad: 0, total: 0 }));
-    entries.forEach((e) => {
-      const text = (e.comidas || "").toLowerCase();
-      const malestar = (Number(e.dolor) || 0) >= 6 || (Number(e.hinchazon) || 0) >= 6;
-      FOOD_KEYWORDS.forEach((k) => {
-        if (text.includes(k)) {
-          tally[k].total++;
-          if (malestar) tally[k].bad++;
-        }
-      });
-    });
-    const candidates = Object.entries(tally).filter(([, v]) => v.total >= 2 && v.bad / v.total >= 0.6);
+    const candidates = window.DailyAnalysis ? DailyAnalysis.learnedPatterns() : [];
     if (!candidates.length) {
-      return { reply: "Todavía no veo suficientes datos en tu diario para sugerir patrones. Sigue registrando comidas y síntomas y vuelve a preguntarme." };
+      return { reply: "Todavía no veo suficientes datos en tu diario para sugerir patrones. Sigue registrando comidas y síntomas (y valorando cómo te sientan) y vuelve a preguntarme." };
     }
-    const txt = candidates.map(([k, v]) => `${k} (${v.bad}/${v.total} veces con molestias)`).join(", ");
+    const txt = candidates.map((c) => `${c.nombre} (${c.bad}/${c.total} veces con molestias)`).join(", ");
     return { reply: `Esto NO es una intolerancia confirmada, solo una coincidencia a vigilar (correlación, no causa): ${txt}. Coméntalo con tu especialista si se repite.` };
+  }
+
+  // Evalúa una comida concreta de hoy ya registrada (punto 2/4): usa
+  // siempre la misma estimación nutricional guardada al registrarla (ver
+  // js/views/registrar.js), nunca la recalcula de otra forma.
+  function respondMealEval(norm) {
+    const SLOT_WORDS = { desayuno: "desayuno", comida: "comida", almuerzo: "comida", cena: "cena_ligera", merienda: "merienda", tupper: "tupper", snack: "snack" };
+    const found = Object.keys(SLOT_WORDS).find((w) => norm.includes(w));
+    if (!found) return null;
+    const slot = SLOT_WORDS[found];
+    const today = Store.todayISO();
+    const meal = Store.getDailyMeals(today).find((m) => m.slot === slot && m.estado === "registrada");
+    if (!meal) return { reply: `Todavía no tienes ${found} registrad${found === "comida" ? "a" : "o"} hoy.` };
+    if (!meal.nutritionEstimate || !meal.nutritionEstimate.items.length) {
+      return { reply: `Tengo registrado "${meal.nombre}", pero no he podido estimar su nutrición (ningún ingrediente se reconoció en el texto guardado).` };
+    }
+    const est = meal.nutritionEstimate;
+    const foodKey = window.DailyAnalysis ? DailyAnalysis.foodKeyFor(today) : "mantenimiento";
+    const notes = window.Nutrition ? Nutrition.digestiveNotes(est, foodKey) : { positivos: [], mejoras: [] };
+    const reply = `${meal.nombre}: ~${est.totals.kcal} kcal (proteína ${est.totals.prot} g, grasa ${est.totals.grasa} g, hidratos ${est.totals.cho} g, fibra ${est.totals.fibra} g).`;
+    const html = `<div>${UI.escapeHtml(reply)}</div>${notes.positivos.length ? `<div style="margin-top:4px;">👍 ${UI.escapeHtml(notes.positivos.join(" "))}</div>` : ""}${notes.mejoras.length ? `<div style="margin-top:4px;">💡 ${UI.escapeHtml(notes.mejoras.join(" "))}</div>` : ""}`;
+    return { reply, html };
+  }
+
+  // Resumen del día (punto 3 "análisis diario inteligente"): reutiliza
+  // js/daily-analysis.js, el mismo cálculo que alimenta la tarjeta "Tu
+  // equilibrio de hoy" de la pantalla de Inicio.
+  function respondDaySummary() {
+    if (!window.DailyAnalysis) return { reply: "No tengo información suficiente sobre tu día todavía." };
+    const s = DailyAnalysis.buildTodaySummary(Store.todayISO());
+    let reply = s.resumen.join(" ");
+    if (s.hasData) reply += ` Proteína ~${s.totals.prot} g, grasa ~${s.totals.grasa} g, hidratos ~${s.totals.cho} g, fibra ~${s.totals.fibra} g.`;
+    if (s.siguiente && s.siguiente.receta) reply += ` Para ${(s.siguiente.meal.label || s.siguiente.meal.slot).toLowerCase()}, te propongo "${s.siguiente.receta.n}".`;
+    return { reply };
   }
 
   function saveLast() {

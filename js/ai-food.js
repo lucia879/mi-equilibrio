@@ -172,12 +172,13 @@ const AiFood = (() => {
     return cachedCompiledModel;
   }
 
-  function imageToInputTensor(mod, imgEl) {
+  function imageToInputTensor(mod, imgEl, rect) {
     const canvas = document.createElement("canvas");
     canvas.width = INPUT_SIZE;
     canvas.height = INPUT_SIZE;
     const ctx = canvas.getContext("2d");
-    ctx.drawImage(imgEl, 0, 0, INPUT_SIZE, INPUT_SIZE);
+    if (rect) ctx.drawImage(imgEl, rect.x, rect.y, rect.w, rect.h, 0, 0, INPUT_SIZE, INPUT_SIZE);
+    else ctx.drawImage(imgEl, 0, 0, INPUT_SIZE, INPUT_SIZE);
     const { data } = ctx.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE); // RGBA
     const rgb = new Uint8Array(INPUT_SIZE * INPUT_SIZE * 3);
     for (let i = 0, j = 0; i < data.length; i += 4, j += 3) {
@@ -188,8 +189,8 @@ const AiFood = (() => {
     return new mod.Tensor(rgb, [1, INPUT_SIZE, INPUT_SIZE, 3], "uint8");
   }
 
-  async function runInference(mod, model, imgEl) {
-    const input = imageToInputTensor(mod, imgEl);
+  async function runInference(mod, model, imgEl, rect) {
+    const input = imageToInputTensor(mod, imgEl, rect);
     let outputs;
     try {
       outputs = await model.run(input);
@@ -243,7 +244,50 @@ const AiFood = (() => {
     cachedCompiledModel = null;
   }
 
-  return { isModelDownloaded, downloadModel, predict, deleteModel };
+  // Aproximación real a "reconocer varios alimentos en una fotografía"
+  // (punto 1 de la revisión de dic. 2026): el modelo sigue siendo un
+  // clasificador de una sola etiqueta por imagen (MobileNet V1, no hay
+  // detección de objetos), así que no puede delimitar cada alimento por
+  // separado. Como aproximación honesta (ventana deslizante clásica, sin
+  // descargar ningún modelo nuevo), se clasifica también la imagen
+  // completa y 4 cuadrantes solapados del 60% del ancho/alto, y se
+  // combinan las etiquetas distintas que aparezcan (quedándose con la
+  // puntuación más alta de cada una). En un plato con, p. ej., arroz,
+  // pollo y ensalada, esto puede sugerir más de un plato/ingrediente en
+  // vez de solo el que domina visualmente; sigue sin ser una detección de
+  // objetos real y puede fallar o repetir el mismo plato en varias
+  // regiones. Limitación documentada en el informe de cierre.
+  async function predictRegions(imgEl, { timeoutMs = 10000 } = {}) {
+    try {
+      const model = await withTimeout(loadModel(), timeoutMs);
+      const mod = await ensureLiteRt();
+      const w = imgEl.naturalWidth || imgEl.width;
+      const h = imgEl.naturalHeight || imgEl.height;
+      const rw = w * 0.6;
+      const rh = h * 0.6;
+      const regions = [
+        null,
+        { x: 0, y: 0, w: rw, h: rh },
+        { x: w - rw, y: 0, w: rw, h: rh },
+        { x: 0, y: h - rh, w: rw, h: rh },
+        { x: w - rw, y: h - rh, w: rw, h: rh },
+      ];
+      const best = new Map(); // etiqueta -> mejor sugerencia encontrada
+      for (const rect of regions) {
+        const top = await withTimeout(runInference(mod, model, imgEl, rect), timeoutMs);
+        for (const t of top) {
+          const prev = best.get(t.label);
+          if (!prev || t.score > prev.score) best.set(t.label, t);
+        }
+      }
+      return Array.from(best.values()).sort((a, b) => b.score - a.score).slice(0, 5);
+    } catch (e) {
+      console.warn("Reconocimiento de alimentos (regiones) no disponible:", e.message);
+      return null;
+    }
+  }
+
+  return { isModelDownloaded, downloadModel, predict, predictRegions, deleteModel };
 })();
 
 window.AiFood = AiFood;

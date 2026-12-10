@@ -1,9 +1,20 @@
 // Version e historial de cambios de la app, mostrados en Mi perfil >
 // Ajustes. Actualizar APP_VERSION/APP_RELEASE_DATE y anadir una entrada al
 // principio de APP_CHANGELOG en cada publicacion relevante.
-window.APP_VERSION = "2026.12.10";
+window.APP_VERSION = "2026.12.10b";
 window.APP_RELEASE_DATE = "10 de diciembre de 2026";
 window.APP_CHANGELOG = [
+  {
+    version: "2026.12.10b",
+    notas: [
+      "Al registrar una comida, ahora se muestra al instante una valoracion nutricional estimada (calorias, proteinas, grasas, hidratos, fibra), que alimentos se han reconocido y cuales no, aspectos positivos y consideraciones digestivas adaptadas a como te encuentras ese dia. Nunca se inventan cantidades ni valores: lo que no se reconoce se marca como 'sin datos' y queda fuera del total.",
+      "Nueva seccion destacada 'Tu equilibrio de hoy' en la pantalla principal, con un resumen automatico de lo comido en el dia y una sugerencia de que comer a continuacion (priorizando lo que caduca pronto en tu nevera/despensa).",
+      "Nueva pantalla de Informes (Hoy / Semana / Mes) con graficos de calorias, macronutrientes y dolor medio, y los patrones que la app haya podido identificar entre alimentos y malestar (siempre como correlacion, nunca como causa demostrada).",
+      "El asistente ya responde a preguntas en lenguaje natural como ¿como ha ido mi desayuno? o ¿que tal mi dia?, usando tus propios registros ya guardados.",
+      "El reconocimiento de alimentos por foto ahora analiza tambien 4 recortes de la imagen ademas de la foto completa, para proponer varios alimentos distintos cuando los haya (por ejemplo fruta y tostadas en el mismo plato); cada sugerencia se puede anadir con un toque a los ingredientes, revisando y corrigiendo siempre antes de guardar.",
+      "Revisado de nuevo si un modelo de inteligencia artificial local mas avanzado es viable en el iPhone: se confirma que Safari en iOS sigue sin soportarlo de forma fiable (se agota la memoria y la pagina se recarga); se mantiene el sistema de reglas, ahora mas completo.",
+    ],
+  },
   {
     version: "2026.12.10",
     notas: [

@@ -103,6 +103,7 @@
     Router.register("perfil", ViewPerfil.render);
     Router.register("pantry", ViewPantry.render);
     Router.register("planificador", ViewPlanificador.render);
+    Router.register("informe", ViewInformes.render);
 
     initNav();
     addAssistantFab();

@@ -77,6 +77,8 @@ const ViewMiDia = (() => {
           : `<p class="text-sm">Todavía no has registrado cómo te encuentras hoy. Toca aquí para empezar.</p>`}
       </div>
 
+      <div id="equilibrioCard"></div>
+
       <div class="section-title"><h2>Tus comidas de hoy</h2></div>
       <div class="card">
         <div class="meal-timeline" id="mealTimeline"></div>
@@ -107,6 +109,42 @@ const ViewMiDia = (() => {
     ensureDailyMealsSeeded(today, current);
     renderMealTimeline(today);
     renderDashboardCards(today, current, profile);
+    renderEquilibrioCard(today);
+  }
+
+  // ---------------- "TU EQUILIBRIO DE HOY" (punto 6) ----------------
+  // Análisis automático (nutrición + hidratación + síntomas) diferenciado
+  // de la valoración personal (⭐ "¿Cómo te ha sentado?"): aquí solo se
+  // muestran cifras calculadas a partir de tus propios registros.
+  function renderEquilibrioCard(today) {
+    const box = document.getElementById("equilibrioCard");
+    if (!box || !window.DailyAnalysis) return;
+    const s = DailyAnalysis.buildTodaySummary(today);
+    const macroBar = (label, value, max, color) => `
+      <div class="row between text-sm" style="margin:4px 0 0;"><span>${label}</span><span class="text-muted">${value} g</span></div>
+      <div style="background:var(--border); border-radius:6px; height:7px; overflow:hidden;">
+        <div style="background:${color}; height:100%; width:${UI.clamp((value / max) * 100, 0, 100)}%;"></div>
+      </div>`;
+    const siguienteHtml = s.siguiente
+      ? s.siguiente.receta
+        ? `<div class="text-sm" style="margin-top:8px;">🍽️ <strong>Para ${(s.siguiente.meal.label || s.siguiente.meal.slot).toLowerCase()}:</strong> ${UI.escapeHtml(s.siguiente.receta.n)}${s.siguiente.usaDespensaUrgente ? " (usa algo de tu despensa que caduca pronto)" : ""} <a href="#" id="verSiguienteBtn">ver</a></div>`
+        : `<div class="text-sm text-muted" style="margin-top:8px;">Todavía te queda ${(s.siguiente.meal.label || s.siguiente.meal.slot).toLowerCase()} por registrar.</div>`
+      : `<div class="text-sm text-muted" style="margin-top:8px;">Todas las comidas de hoy están registradas.</div>`;
+    box.innerHTML = `
+      <div class="card" id="equilibrioInner" style="cursor:pointer;">
+        <div class="row between" style="align-items:center;"><h3 style="margin:0;">🌿 Tu equilibrio de hoy</h3><span class="text-sm text-muted">Análisis automático ›</span></div>
+        <p class="text-sm" style="margin:4px 0 0;">${s.resumen.map((t) => UI.escapeHtml(t)).join(" ")}</p>
+        ${s.hasData ? `
+          <div class="grid-2" style="margin-top:8px; gap:10px;">
+            ${macroBar("Proteína", s.totals.prot, 80, "var(--accent-2)")}
+            ${macroBar("Fibra", s.totals.fibra, 30, "var(--sage)")}
+          </div>` : ""}
+        ${siguienteHtml}
+      </div>`;
+    const inner = document.getElementById("equilibrioInner");
+    if (inner) inner.onclick = (ev) => { if (ev.target.id !== "verSiguienteBtn") Router.navigate("informe"); };
+    const verBtn = document.getElementById("verSiguienteBtn");
+    if (verBtn) verBtn.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); ViewAlimentacion.openRecipe(s.siguiente.receta.id); };
   }
 
   function quickTile(v, icon, label) {
@@ -441,7 +479,7 @@ const ViewMiDia = (() => {
     return null;
   }
 
-  return { render, openStateSheet };
+  return { render, openStateSheet, primaryFoodKey, exerciseLevel };
 })();
 
 window.ViewMiDia = ViewMiDia;

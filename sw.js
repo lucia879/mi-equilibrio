@@ -1,4 +1,4 @@
-const CACHE_VERSION = "mec-v17";
+const CACHE_VERSION = "mec-v18";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
@@ -22,6 +22,9 @@ const PRECACHE_URLS = [
   "./js/data/exercises.js",
   "./js/data/wellness.js",
   "./js/data/medicalRefs.js",
+  "./js/data/nutritionDB.js",
+  "./js/nutrition.js",
+  "./js/daily-analysis.js",
   "./js/views/miDia.js",
   "./js/views/alimentacion.js",
   "./js/views/ejercicio.js",
@@ -34,6 +37,7 @@ const PRECACHE_URLS = [
   "./js/views/pantry.js",
   "./js/views/planificador.js",
   "./js/views/registrar.js",
+  "./js/views/informes.js",
   "./js/charts.js",
   "./js/pdf.js",
   "./icons/icon-192.png",
