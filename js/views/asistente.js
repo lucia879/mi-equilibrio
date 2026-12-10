@@ -102,6 +102,22 @@ const ViewAsistente = (() => {
       .replace(/[̀-ͯ]/g, "");
   }
 
+  const MEAL_SLOT_STEMS = [
+    ["desayun", "desayuno"], ["almuerz", "comida"], ["mediodia", "comida"], ["comid", "comida"],
+    ["merend", "merienda"], ["cenad", "cena_ligera"], ["cenar", "cena_ligera"], ["cena", "cena_ligera"],
+    ["tupper", "tupper"], ["snack", "snack"],
+  ];
+  function mealSlotStemFound(norm) {
+    const hit = MEAL_SLOT_STEMS.find(([stem]) => norm.includes(stem));
+    return hit ? hit[1] : null;
+  }
+
+  function combineReplies(partes) {
+    const reply = partes.map((p) => p.reply).filter(Boolean).join(" ");
+    const html = partes.map((p) => p.html || (p.reply ? `<div>${UI.escapeHtml(p.reply)}</div>` : "")).join("");
+    return { reply, html };
+  }
+
   function open() {
     const overlay = UI.openModal(`
       <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
@@ -462,6 +478,14 @@ const ViewAsistente = (() => {
     }
     if (context.tiempoMax != null) motivos.push(`se prepara en ${r.t} min`);
     if (context.metodo) motivos.push(`se hace en ${context.metodo.replace("_", " ")}`);
+    if (window.DailyAnalysis) {
+      const agg = DailyAnalysis.aggregateDay(Store.todayISO());
+      if (agg.hasData) {
+        if (agg.totals.prot < 50 && r.prot >= 15) motivos.push(`suma proteína (llevas ~${agg.totals.prot} g hoy)`);
+        if (agg.totals.fibra < 15 && r.fibra >= 5) motivos.push(`aporta fibra (llevas ~${agg.totals.fibra} g hoy)`);
+        if (agg.totals.fibra >= 25 && r.fibra < 3) motivos.push(`es más suave en fibra (ya llevas ~${agg.totals.fibra} g hoy)`);
+      }
+    }
     if (!motivos.length) motivos.push("encaja con lo que has pedido");
     return "Te la propongo porque " + motivos.join(" y ") + ".";
   }
@@ -530,16 +554,33 @@ const ViewAsistente = (() => {
 
     const norm = normalize(rawText);
 
-    // 0) Preguntas sobre la nutrición/valoración de una comida o del día
-    // (punto 4, "consultar mis registros locales"): se comprueban ANTES de
-    // interpretar el mensaje como una petición de receta, para que "¿cómo
-    // ha ido mi desayuno?" no se confunda con "quiero desayuno".
-    if (/como (ha ido|ha sido|ha estado|me ha sentado) mi|que tal (mi|el|la)|evalua mi/.test(norm)) {
-      const r = respondMealEval(norm);
-      if (r) return r;
-    }
-    if (/cuantas calorias|cuanto llevo hoy|balance de hoy|como va mi dia|que tal mi dia|mi equilibrio|resumen de hoy|que he comido hoy/.test(norm)) {
-      return respondDaySummary();
+    // 0) Preguntas sobre la nutrición/valoración de una comida o del día, Y
+    // peticiones de recomendación (punto 4, "interpretar preguntas con
+    // varias intenciones y responder a todas ellas"): se detectan todas
+    // las intenciones presentes en el MISMO mensaje (no en ramas
+    // excluyentes) y se responde a cada una, en vez de quedarse solo con
+    // la primera que encaje. Se comprueban antes que la interpretación
+    // genérica de "petición de receta" para que "¿cómo ha ido mi
+    // desayuno?" no se confunda con "quiero desayuno".
+    const quiereEvalComida = /como (ha ido|ha sido|ha estado|me ha sentado)|que tal|evalua mi/.test(norm) && mealSlotStemFound(norm);
+    const quiereResumenDia = /cuantas calorias|cuanto llevo hoy|balance de hoy|como va mi dia|que tal mi dia|mi equilibrio|resumen de hoy|que he comido hoy|todos los alimentos|teniendo en cuenta/.test(norm);
+    const quiereRecomendacion = /recomiendas|recomendacion|recomendación|que (debo|puedo|deberia|debería) comer|que me sugieres|siguiente comida|que como (ahora|despues|después|a continuacion|a continuación|luego)/.test(norm);
+
+    if (quiereEvalComida || quiereResumenDia || quiereRecomendacion) {
+      const partes = [];
+      if (quiereEvalComida) {
+        const r = respondMealEval(norm);
+        if (r) partes.push(r);
+      }
+      if (quiereResumenDia || (quiereEvalComida && !partes.length)) {
+        partes.push(respondDaySummary());
+      }
+      if (quiereRecomendacion) {
+        const patch = extractConstraints(norm);
+        mergeContext(patch);
+        partes.push(respondRecipeQuery());
+      }
+      if (partes.length) return combineReplies(partes);
     }
 
     const patch = extractConstraints(norm);
@@ -649,20 +690,21 @@ const ViewAsistente = (() => {
   // siempre la misma estimación nutricional guardada al registrarla (ver
   // js/views/registrar.js), nunca la recalcula de otra forma.
   function respondMealEval(norm) {
-    const SLOT_WORDS = { desayuno: "desayuno", comida: "comida", almuerzo: "comida", cena: "cena_ligera", merienda: "merienda", tupper: "tupper", snack: "snack" };
-    const found = Object.keys(SLOT_WORDS).find((w) => norm.includes(w));
-    if (!found) return null;
-    const slot = SLOT_WORDS[found];
+    const slot = mealSlotStemFound(norm);
+    if (!slot) return null;
     const today = Store.todayISO();
-    const meal = Store.getDailyMeals(today).find((m) => m.slot === slot && m.estado === "registrada");
-    if (!meal) return { reply: `Todavía no tienes ${found} registrad${found === "comida" ? "a" : "o"} hoy.` };
+    const meals = window.DailyAnalysis ? DailyAnalysis.resolveMealsForDay(today) : Store.getDailyMeals(today);
+    const meal = meals.find((m) => m.slot === slot && m.estado === "registrada");
+    if (!meal) return { reply: `Todavía no tienes ${slot === "cena_ligera" ? "cena" : slot} registrada hoy.` };
     if (!meal.nutritionEstimate || !meal.nutritionEstimate.items.length) {
-      return { reply: `Tengo registrado "${meal.nombre}", pero no he podido estimar su nutrición (ningún ingrediente se reconoció en el texto guardado).` };
+      return { reply: `Tengo registrado "${meal.nombre || "esa comida"}", pero todavía no he podido estimar su nutrición. Puedes completar los ingredientes con "✏️ Completar" en Inicio o en Tu equilibrio.` };
     }
     const est = meal.nutritionEstimate;
     const foodKey = window.DailyAnalysis ? DailyAnalysis.foodKeyFor(today) : "mantenimiento";
     const notes = window.Nutrition ? Nutrition.digestiveNotes(est, foodKey) : { positivos: [], mejoras: [] };
-    const reply = `${meal.nombre}: ~${est.totals.kcal} kcal (proteína ${est.totals.prot} g, grasa ${est.totals.grasa} g, hidratos ${est.totals.cho} g, fibra ${est.totals.fibra} g).`;
+    const receta = meal.recetaId ? RECIPES.find((r) => r.id === meal.recetaId) : null;
+    const nombreMeal = meal.nombre || (receta ? receta.n : "Tu " + (slot === "cena_ligera" ? "cena" : slot));
+    const reply = `${nombreMeal}: ~${est.totals.kcal} kcal (proteína ${est.totals.prot} g, grasa ${est.totals.grasa} g, hidratos ${est.totals.cho} g, fibra ${est.totals.fibra} g).`;
     const html = `<div>${UI.escapeHtml(reply)}</div>${notes.positivos.length ? `<div style="margin-top:4px;">👍 ${UI.escapeHtml(notes.positivos.join(" "))}</div>` : ""}${notes.mejoras.length ? `<div style="margin-top:4px;">💡 ${UI.escapeHtml(notes.mejoras.join(" "))}</div>` : ""}`;
     return { reply, html };
   }

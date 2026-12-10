@@ -69,6 +69,20 @@ const Nutrition = (() => {
     "con", "de", "del", "las", "los", "la", "el", "una", "un", "unos", "unas", "para", "poco", "pocos", "algo",
     "cucharada", "cucharadas", "cucharadita", "cucharaditas", "gramos", "gr", "g", "ml",
     "plancha", "horno", "vapor", "crudo", "cruda", "al", "a", "y", "en", "sin", "con", "mas", "más", "the",
+    // Palabras descriptivas/de cocción habituales: no son alimentos en sí
+    // mismas (el alimento ya se reconoce aparte), así que no deben aparecer
+    // como "sin datos" solo por acompañar al nombre del ingrediente.
+    "cocido", "cocida", "cocidos", "cocidas", "asado", "asada", "asados", "asadas",
+    "hervido", "hervida", "hervidos", "hervidas", "trozo", "trozos", "trocitos", "mitad", "mitades",
+    "fresco", "fresca", "frescos", "frescas", "maduro", "madura", "maduros", "maduras",
+    "natural", "naturales", "suave", "suaves", "entero", "entera", "enteros", "enteras",
+    "grande", "grandes", "pequeño", "pequeña", "pequeños", "pequeñas", "mediano", "mediana", "medianos", "medianas",
+    "aproximadamente", "aprox", "unidad", "unidades", "pieza", "piezas", "tipo", "casero", "casera",
+    "caseros", "caseras", "sobre", "encima", "lado", "acompañado", "acompañada", "acompanado", "acompanada",
+    "rebanada", "rebanadas", "loncha", "lonchas", "rodaja", "rodajas", "puñado", "puñados", "cuenco", "cuencos",
+    "bol", "boles", "taza", "tazas", "vaso", "vasos", "plato", "platos", "filete", "filetes",
+    "muslo", "muslos", "contramuslo", "contramuslos", "diente", "dientes", "pizca", "pizcas",
+    "chorrito", "chorritos", "chorro", "chorros", "sopera", "soperas", "rasa", "rasas",
   ]);
 
   // Analiza un texto libre (nombre del plato + ingredientes + cocción) y
@@ -133,7 +147,35 @@ const Nutrition = (() => {
     const leftover = masked.split(/[^a-z0-9ñ]+/).map((t) => t.trim()).filter((t) => t.length >= 4 && !CONNECTORS.has(t));
     const unmatched = Array.from(new Set(leftover));
     const completeness = !items.length ? "sin_datos" : unmatched.length ? "parcial" : "completa";
-    return { items, totals, unmatched, completeness };
+    return { items, totals, unmatched, completeness, source: "texto" };
+  }
+
+  // Estimación a partir de una receta de la propia app (js/data/recipes.js),
+  // para las comidas que se registran tocando "Registrar" sobre una comida
+  // ya planificada (sin volver a escribir los ingredientes). A diferencia
+  // de estimateFromText, aquí los totales de kcal/macros NO se recalculan
+  // sumando los alimentos reconocidos uno a uno: se usan directamente los
+  // valores de la receta (curados por la propia app, más fiables que
+  // volver a sumar), y el texto de ingredientes solo se usa para detectar
+  // "tags" (gluten, lactosa, fritura...) de cara a las notas digestivas y
+  // para mostrar qué se reconoce. Por eso aquí nunca hay "sin datos": una
+  // receta de la app siempre tiene una valoración conocida, aunque el
+  // reconocimiento de texto no etiquete cada ingrediente uno a uno (ver
+  // punto "no confundir falta de cantidades con falta de reconocimiento").
+  function estimateFromRecipe(recipe) {
+    if (!recipe) return null;
+    const textEstimate = estimateFromText((recipe.ing || []).join(". "));
+    const items = textEstimate.items.length
+      ? textEstimate.items
+      : [{ id: recipe.id, n: recipe.n, grams: null, generic: false, tags: [], kcal: recipe.kcal || 0, prot: recipe.prot || 0, grasa: recipe.grasa || 0, cho: recipe.cho || 0, fibra: recipe.fibra || 0 }];
+    return {
+      items,
+      totals: { kcal: recipe.kcal || 0, prot: recipe.prot || 0, grasa: recipe.grasa || 0, cho: recipe.cho || 0, fibra: recipe.fibra || 0 },
+      unmatched: [],
+      completeness: "completa",
+      source: "receta",
+      recetaId: recipe.id,
+    };
   }
 
   // Igual que estimateFromText, pero pensada para una comida completa de
@@ -185,7 +227,7 @@ const Nutrition = (() => {
     return estimateFromText(rawText).items.map((i) => i.id);
   }
 
-  return { normalize, estimateFromText, estimateMeal, digestiveNotes, foodIdsInText };
+  return { normalize, estimateFromText, estimateMeal, estimateFromRecipe, digestiveNotes, foodIdsInText };
 })();
 
 window.Nutrition = Nutrition;

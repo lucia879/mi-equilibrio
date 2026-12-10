@@ -32,7 +32,7 @@ const ViewInformes = (() => {
   function renderHoy(body) {
     const today = Store.todayISO();
     const s = DailyAnalysis.buildTodaySummary(today);
-    const meals = Store.getDailyMeals(today).filter((m) => m.estado === "registrada");
+    const meals = DailyAnalysis.resolveMealsForDay(today).filter((m) => m.estado === "registrada");
 
     body.innerHTML = `
       <div class="card">
@@ -52,18 +52,26 @@ const ViewInformes = (() => {
 
       <p class="text-sm text-muted" style="margin-top:14px;">Tu valoración personal (⭐ "¿Cómo te ha sentado una comida?") es un dato aparte, más fiable que cualquier cálculo automático: consúltala en el Diario.</p>
     `;
+    body.querySelectorAll("[data-detalle]").forEach((b) => (b.onclick = () => {
+      const id = b.dataset.detalle;
+      const entry = (Store.getDiaryEntries() || []).find((e) => e.mealId === id);
+      const actual = entry ? entry.comidas.replace(/^[^.]*\.\s*/, "") : "";
+      ViewRegistrar.openAddDetailsForMeal(id, today, actual);
+    }));
   }
 
   function mealCard(m, foodKey) {
     const est = m.nutritionEstimate;
     if (!est || !est.items.length) {
-      return `<div class="card flat"><h4 style="margin:0;">${UI.escapeHtml(m.nombre || m.label)}</h4><p class="text-sm text-muted">Sin estimación nutricional (ningún ingrediente reconocido).</p></div>`;
+      return `<div class="card flat"><h4 style="margin:0;">${UI.escapeHtml(m.nombre || m.label)}</h4><p class="text-sm text-muted">Todavía no se ha podido estimar la nutrición de esta comida.</p><button class="btn ghost small" data-detalle="${m.id}" style="margin-top:4px;">✏️ Completar ingredientes</button></div>`;
     }
     const notes = Nutrition.digestiveNotes(est, foodKey);
+    const fuente = est.source === "receta" ? "según receta planificada" : est.source === "texto" ? "estimado de tus ingredientes" : "";
     return `<div class="card flat">
       <div class="row between"><h4 style="margin:0;">${UI.escapeHtml(m.nombre || m.label)}</h4><span class="text-sm text-muted">${est.totals.kcal} kcal</span></div>
-      <p class="text-sm text-muted" style="margin:4px 0;">P ${est.totals.prot} g · G ${est.totals.grasa} g · HC ${est.totals.cho} g · Fibra ${est.totals.fibra} g${est.unmatched.length ? ` · sin datos: ${est.unmatched.map((u) => UI.escapeHtml(u)).join(", ")}` : ""}</p>
+      <p class="text-sm text-muted" style="margin:4px 0;">P ${est.totals.prot} g · G ${est.totals.grasa} g · HC ${est.totals.cho} g · Fibra ${est.totals.fibra} g${fuente ? ` · ${fuente}` : ""}${est.unmatched.length ? ` · sin datos: ${est.unmatched.map((u) => UI.escapeHtml(u)).join(", ")}` : ""}</p>
       ${notes.mejoras.length ? `<p class="text-sm" style="margin:2px 0;">💡 ${UI.escapeHtml(notes.mejoras[0])}</p>` : ""}
+      <button class="btn ghost small" data-detalle="${m.id}" style="margin-top:4px;">✏️ Completar ingredientes</button>
     </div>`;
   }
 

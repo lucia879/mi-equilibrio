@@ -1,4 +1,4 @@
-const CACHE_VERSION = "mec-v18";
+const CACHE_VERSION = "mec-v21";
 const PRECACHE_URLS = [
   "./",
   "./index.html",

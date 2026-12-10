@@ -305,7 +305,7 @@ const ViewMiDia = (() => {
           </div>
           <div class="col" style="gap:4px;">
             ${m.estado === "pendiente" ? `<button class="btn secondary small" data-change="${m.id}">Cambiar</button><button class="btn small" data-done="${m.id}">Registrar</button>`
-              : `<button class="btn ghost small" data-rate="${m.id}">Valorar</button>`}
+              : `<button class="btn ghost small" data-detalle="${m.id}">✏️ Completar</button><button class="btn ghost small" data-rate="${m.id}">Valorar</button>`}
           </div>
         </div>`;
       })
@@ -313,11 +313,25 @@ const ViewMiDia = (() => {
     if (window.Photos) Photos.hydrate(box);
     box.querySelectorAll("[data-change]").forEach((b) => (b.onclick = () => changeMeal(b.dataset.change, today)));
     box.querySelectorAll("[data-done]").forEach((b) => (b.onclick = () => {
-      Store.updateDailyMeal(b.dataset.done, { estado: "registrada", hora: new Date().toTimeString().slice(0, 5) }, today);
+      const mealId = b.dataset.done;
+      const meal = meals.find((m) => m.id === mealId);
+      const receta = meal && meal.recetaId ? RECIPES.find((x) => x.id === meal.recetaId) : null;
+      const nutritionEstimate = receta && window.Nutrition ? Nutrition.estimateFromRecipe(receta) : null;
+      Store.updateDailyMeal(mealId, { estado: "registrada", hora: new Date().toTimeString().slice(0, 5), nutritionEstimate }, today);
+      if (receta) {
+        Store.addDiaryEntry({ fecha: today, comidas: `${receta.n}. ${receta.ing.join(", ")}`, mealId, nutritionEstimate });
+      }
       renderMealTimeline(today);
       UI.showToast("Comida registrada");
+      if (window.ViewRegistrar) ViewRegistrar.showMealResultPanel(receta ? receta.n : (meal && meal.nombre) || "Comida", nutritionEstimate, today);
     }));
     box.querySelectorAll("[data-rate]").forEach((b) => (b.onclick = () => ViewRegistrar.openValoracionComida()));
+    box.querySelectorAll("[data-detalle]").forEach((b) => (b.onclick = () => {
+      const id = b.dataset.detalle;
+      const entry = (Store.getDiaryEntries() || []).find((e) => e.mealId === id);
+      const actual = entry ? entry.comidas.replace(/^[^.]*\.\s*/, "") : "";
+      ViewRegistrar.openAddDetailsForMeal(id, today, actual);
+    }));
   }
 
   function changeMeal(id, today) {

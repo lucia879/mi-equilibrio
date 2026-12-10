@@ -21,12 +21,63 @@ const DailyAnalysis = (() => {
     return "mantenimiento";
   }
 
-  // Suma las estimaciones nutricionales ya guardadas (en el momento de
-  // registrar cada comida, ver js/views/registrar.js) de las comidas
-  // marcadas como "registrada" de un día. No recalcula nada a partir del
-  // texto cada vez: usa siempre el mismo valor que se mostró al guardar.
-  function aggregateDay(dateISO) {
+  // Resuelve la estimación nutricional de UNA comida ya registrada, sin
+  // pedir nunca volver a introducirla (hallazgo real, dic. 2026: las
+  // comidas registradas tocando "Registrar" sobre una comida ya
+  // planificada del día -la forma más habitual de registrar en el uso
+  // real- nunca pasaban por js/nutrition.js, así que se quedaban sin
+  // nutritionEstimate para siempre). Si ya hay una estimación guardada, se
+  // usa tal cual (nunca se recalcula de otra forma). Si no la hay, se
+  // intenta reconstruir, en este orden, a partir de datos que ya existen:
+  // 1) la receta vinculada (recetaId), con sus propios macros curados;
+  // 2) el texto de la entrada del diario vinculada (mealId), si la hay.
+  // En cuanto se logra, se guarda (Store.updateDailyMeal/updateDiaryEntry)
+  // para no tener que repetir este cálculo cada vez que se mire el día.
+  function resolveMealEstimate(m, dateISO) {
+    if (m.nutritionEstimate && m.nutritionEstimate.items && m.nutritionEstimate.items.length) return m.nutritionEstimate;
+    let est = null;
+    if (m.recetaId && window.Nutrition) {
+      const receta = (window.RECIPES || []).find((r) => r.id === m.recetaId);
+      if (receta) est = Nutrition.estimateFromRecipe(receta);
+    }
+    let diaryEntry = null;
+    if (!est && window.Nutrition) {
+      diaryEntry = (Store.getDiaryEntries() || []).find((e) => e.mealId === m.id);
+      if (diaryEntry && diaryEntry.comidas) {
+        const sinNombre = diaryEntry.comidas.replace(/^[^.]*\.\s*/, "");
+        est = Nutrition.estimateFromText(sinNombre || diaryEntry.comidas);
+      }
+    }
+    if (est && est.items && est.items.length) {
+      Store.updateDailyMeal(m.id, { nutritionEstimate: est }, dateISO);
+      if (!diaryEntry) diaryEntry = (Store.getDiaryEntries() || []).find((e) => e.mealId === m.id);
+      if (diaryEntry) Store.updateDiaryEntry(diaryEntry.id, { nutritionEstimate: est });
+    }
+    return est;
+  }
+
+  // Igual que Store.getDailyMeals, pero rellenando (y guardando) sobre la
+  // marcha la estimación nutricional que falte en comidas ya registradas,
+  // para que el resto de la app (tarjeta de hoy, informe, asistente) vea
+  // siempre datos completos sin que la usuaria tenga que volver a
+  // introducir nada.
+  function resolveMealsForDay(dateISO) {
     const meals = Store.getDailyMeals(dateISO) || [];
+    meals.forEach((m) => {
+      if (m.estado === "registrada" && (!m.nutritionEstimate || !m.nutritionEstimate.items || !m.nutritionEstimate.items.length)) {
+        const est = resolveMealEstimate(m, dateISO);
+        if (est) m.nutritionEstimate = est;
+      }
+    });
+    return meals;
+  }
+
+  // Suma las estimaciones nutricionales de las comidas marcadas como
+  // "registrada" de un día (resolviendo primero cualquiera que todavía no
+  // la tuviera, ver resolveMealEstimate). No recalcula nada de más: usa
+  // siempre el mismo valor en cuanto se ha calculado una vez.
+  function aggregateDay(dateISO) {
+    const meals = resolveMealsForDay(dateISO);
     const registradas = meals.filter((m) => m.estado === "registrada");
     const totals = { kcal: 0, prot: 0, grasa: 0, cho: 0, fibra: 0 };
     let hasData = false;
@@ -148,7 +199,7 @@ const DailyAnalysis = (() => {
     return candidates;
   }
 
-  return { aggregateDay, buildTodaySummary, suggestNextMeal, dailySeries, learnedPatterns, foodKeyFor };
+  return { aggregateDay, buildTodaySummary, suggestNextMeal, dailySeries, learnedPatterns, foodKeyFor, resolveMealEstimate, resolveMealsForDay };
 })();
 
 window.DailyAnalysis = DailyAnalysis;

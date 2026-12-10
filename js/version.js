@@ -1,9 +1,21 @@
 // Version e historial de cambios de la app, mostrados en Mi perfil >
 // Ajustes. Actualizar APP_VERSION/APP_RELEASE_DATE y anadir una entrada al
 // principio de APP_CHANGELOG en cada publicacion relevante.
-window.APP_VERSION = "2026.12.10b";
+window.APP_VERSION = "2026.12.10c";
 window.APP_RELEASE_DATE = "10 de diciembre de 2026";
 window.APP_CHANGELOG = [
+  {
+    version: "2026.12.10c",
+    notas: [
+      "Corregido el fallo real detectado en uso real en iPhone: el boton 'Registrar' de 'Tus comidas de hoy' (la forma habitual de registrar una comida planificada) nunca habia calculado ni guardado una valoracion nutricional; por eso 'Tu equilibrio' mostraba 'ningun ingrediente reconocido' incluso con alimentos tan comunes como pan, pavo, mantequilla o mermelada. Ahora ese boton calcula la valoracion al instante a partir de los datos nutricionales propios de cada receta.",
+      "Las comidas que ya tenias registradas antes de este arreglo (sin valoracion guardada) se recalculan en el momento en que las consultas -en 'Tu equilibrio', en Informes o al preguntarle al asistente- sin que tengas que volver a introducir nada; el resultado se guarda para no recalcularlo cada vez.",
+      "Nuevo boton 'Completar ingredientes' (en Inicio e Informes) para anadir o corregir lo que realmente comiste en una comida ya registrada -por ejemplo, anadir la papaya o la cantidad de pan- sin tener que volver a registrar la comida entera.",
+      "Base de datos nutricional ampliada con mas de 35 alimentos nuevos (papaya, mango, caqui, granada, arandanos, higos, aceitunas, hummus, flan, cereales de desayuno, gazpacho, bocadillo, croquetas y otros platos combinados habituales) y mas sinonimos y cantidades caseras (rebanada, loncha, cuenco, bol, filete, muslo, diente, pizca, cucharada rasa/sopera).",
+      "El asistente ya interpreta preguntas que combinan varias cosas a la vez -por ejemplo '¿que tal he desayunado y que me recomiendas comer?'- y responde a cada parte, en vez de contestar solo a la primera que reconoce.",
+      "Las recomendaciones de recetas del asistente ahora se justifican con datos reales de tu dia (por ejemplo 'suma proteina, llevas X g hoy' o 'aporta fibra, llevas X g hoy'), ademas de con tus sintomas, el tiempo disponible y tu despensa; ya no se quedan en la frase generica 'encaja con lo que has pedido'.",
+      "Cuando una comida registrada no tiene valoracion nutricional porque el texto guardado no se pudo interpretar, la app ya no lo confunde con 'no se ha reconocido nada': lo distingue de cuando faltan cantidades exactas (que se marca como calculo parcial, con el detalle de que falta por reconocer).",
+    ],
+  },
   {
     version: "2026.12.10b",
     notas: [

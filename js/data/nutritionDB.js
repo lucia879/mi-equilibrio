@@ -26,6 +26,7 @@ const NUTRITION_DB = [
   { id: "pan_integral", n: "pan integral", aliases: ["pan integral", "pan de avena", "pan de centeno"], kcal: 247, prot: 9.5, grasa: 3.5, cho: 41, fibra: 7, porcionG: 30, tags: ["gluten", "fibra_alta"], group: "pan" },
   { id: "tostada", n: "tostada", aliases: ["tostada", "tostadas", "biscote", "pan tostado"], kcal: 285, prot: 9, grasa: 3.5, cho: 55, fibra: 3.5, porcionG: 25, tags: ["gluten"], group: "pan" },
   { id: "tortita_maiz", n: "tortita de maíz", aliases: ["tortita de maiz", "tortita de maíz", "tortitas de maiz", "tortitas de maíz", "galleta de maiz hinchado"], kcal: 387, prot: 8, grasa: 3, cho: 80, fibra: 4, porcionG: 9, tags: [] },
+  { id: "pan_maiz", n: "pan de maíz", aliases: ["pan de maiz", "pan de maíz"], kcal: 260, prot: 6, grasa: 4, cho: 50, fibra: 3, porcionG: 30, tags: [], group: "pan" },
   { id: "arroz_blanco_cocido", n: "arroz blanco cocido", aliases: ["arroz blanco cocido", "arroz blanco", "arroz cocido", "arroz hervido", "arroz"], kcal: 130, prot: 2.4, grasa: 0.3, cho: 28, fibra: 0.4, porcionG: 180, tags: [] },
   { id: "arroz_integral_cocido", n: "arroz integral cocido", aliases: ["arroz integral cocido", "arroz integral"], kcal: 123, prot: 2.6, grasa: 1, cho: 26, fibra: 1.8, porcionG: 180, tags: ["fibra_alta"] },
   { id: "pasta_cocida", n: "pasta cocida", aliases: ["pasta cocida", "pasta", "macarrones", "espaguetis", "espagueti", "fideos de trigo"], kcal: 158, prot: 5.8, grasa: 0.9, cho: 31, fibra: 1.8, porcionG: 200, tags: ["gluten"] },
@@ -45,8 +46,8 @@ const NUTRITION_DB = [
   { id: "tofu", n: "tofu", aliases: ["tofu"], kcal: 76, prot: 8, grasa: 4.8, cho: 1.9, fibra: 0.3, porcionG: 100, tags: [] },
 
   // ---------- PROTEÍNA ANIMAL ----------
-  { id: "pollo_pechuga", n: "pechuga de pollo", aliases: ["pechuga de pollo", "pollo a la plancha", "filete de pollo", "pollo"], kcal: 165, prot: 31, grasa: 3.6, cho: 0, fibra: 0, porcionG: 150, tags: [], group: "carne" },
-  { id: "pavo_pechuga", n: "pechuga de pavo", aliases: ["pechuga de pavo", "pavo"], kcal: 135, prot: 29, grasa: 1.7, cho: 0, fibra: 0, porcionG: 150, tags: [], group: "carne" },
+  { id: "pollo_pechuga", n: "pechuga de pollo", aliases: ["pechuga de pollo", "pollo a la plancha", "filete de pollo", "muslo de pollo", "contramuslo de pollo", "pollo al horno", "pollo asado", "pollo"], kcal: 165, prot: 31, grasa: 3.6, cho: 0, fibra: 0, porcionG: 150, tags: [], group: "carne" },
+  { id: "pavo_pechuga", n: "pechuga de pavo", aliases: ["pechuga de pavo", "pavo cocido", "pavo a la plancha", "pavo"], kcal: 135, prot: 29, grasa: 1.7, cho: 0, fibra: 0, porcionG: 150, tags: [], group: "carne" },
   { id: "ternera_magra", n: "ternera magra", aliases: ["ternera magra", "ternera", "filete de ternera", "solomillo de ternera"], kcal: 172, prot: 26, grasa: 7, cho: 0, fibra: 0, porcionG: 150, tags: ["graso"], group: "carne" },
   { id: "cerdo_lomo", n: "lomo de cerdo", aliases: ["lomo de cerdo", "solomillo de cerdo", "cerdo"], kcal: 160, prot: 27, grasa: 6, cho: 0, fibra: 0, porcionG: 150, tags: [], group: "carne" },
   { id: "merluza", n: "merluza", aliases: ["merluza", "pescado blanco", "lenguado", "gallo"], kcal: 90, prot: 18, grasa: 1.3, cho: 0, fibra: 0, porcionG: 150, tags: [], group: "pescado" },
@@ -91,8 +92,18 @@ const NUTRITION_DB = [
   { id: "uva", n: "uva", aliases: ["uva", "uvas"], kcal: 69, prot: 0.7, grasa: 0.2, cho: 18, fibra: 0.9, porcionG: 100, tags: [], group: "fruta" },
   { id: "melon", n: "melón", aliases: ["melon", "melón"], kcal: 34, prot: 0.8, grasa: 0.2, cho: 8, fibra: 0.9, porcionG: 150, tags: [], group: "fruta" },
   { id: "sandia", n: "sandía", aliases: ["sandia", "sandía"], kcal: 30, prot: 0.6, grasa: 0.2, cho: 7.6, fibra: 0.4, porcionG: 150, tags: [], group: "fruta" },
-  { id: "pina", n: "piña", aliases: ["piña", "pina", "ananás"], kcal: 50, prot: 0.5, grasa: 0.1, cho: 13, fibra: 1.4, porcionG: 120, tags: [], group: "fruta" },
-  { id: "zumo_fruta", n: "zumo de fruta natural", aliases: ["zumo de naranja", "zumo de fruta", "zumo natural", "jugo de fruta"], kcal: 45, prot: 0.5, grasa: 0.1, cho: 10.5, fibra: 0.2, porcionG: 200, tags: [] },
+  { id: "pina", n: "piña", aliases: ["piña", "pina", "ananás", "ananas"], kcal: 50, prot: 0.5, grasa: 0.1, cho: 13, fibra: 1.4, porcionG: 120, tags: [], group: "fruta" },
+  { id: "papaya", n: "papaya", aliases: ["papaya"], kcal: 43, prot: 0.5, grasa: 0.3, cho: 11, fibra: 1.7, porcionG: 150, tags: [], group: "fruta" },
+  { id: "mango", n: "mango", aliases: ["mango"], kcal: 60, prot: 0.8, grasa: 0.4, cho: 15, fibra: 1.6, porcionG: 150, tags: [], group: "fruta" },
+  { id: "caqui", n: "caqui", aliases: ["caqui", "kaki", "persimon", "persimón"], kcal: 70, prot: 0.6, grasa: 0.2, cho: 18, fibra: 3.6, porcionG: 150, tags: [], group: "fruta" },
+  { id: "granada", n: "granada", aliases: ["granada"], kcal: 83, prot: 1.7, grasa: 1.2, cho: 19, fibra: 4, porcionG: 100, tags: [], group: "fruta" },
+  { id: "arandanos", n: "arándanos", aliases: ["arandanos", "arándanos", "blueberries"], kcal: 57, prot: 0.7, grasa: 0.3, cho: 14, fibra: 2.4, porcionG: 80, tags: [], group: "fruta" },
+  { id: "frambuesas", n: "frambuesas", aliases: ["frambuesas", "frambuesa"], kcal: 52, prot: 1.2, grasa: 0.7, cho: 12, fibra: 6.5, porcionG: 80, tags: ["fibra_alta"], group: "fruta" },
+  { id: "higos", n: "higos", aliases: ["higos", "higo"], kcal: 74, prot: 0.8, grasa: 0.3, cho: 19, fibra: 2.9, porcionG: 100, tags: [], group: "fruta" },
+  { id: "ciruela", n: "ciruela", aliases: ["ciruela", "ciruelas"], kcal: 46, prot: 0.7, grasa: 0.3, cho: 11, fibra: 1.4, porcionG: 100, tags: [], group: "fruta" },
+  { id: "datiles", n: "dátiles", aliases: ["datiles", "dátiles", "datil", "dátil"], kcal: 282, prot: 2.5, grasa: 0.4, cho: 75, fibra: 8, porcionG: 25, tags: ["fibra_alta"] },
+  { id: "pasas", n: "pasas", aliases: ["pasas", "uvas pasas"], kcal: 299, prot: 3.1, grasa: 0.5, cho: 79, fibra: 3.7, porcionG: 20, tags: [] },
+  { id: "zumo_fruta", n: "zumo de fruta natural", aliases: ["zumo de naranja", "zumo de fruta", "zumo natural", "jugo de fruta", "zumo de manzana", "zumo de piña"], kcal: 45, prot: 0.5, grasa: 0.1, cho: 10.5, fibra: 0.2, porcionG: 200, tags: [] },
 
   // ---------- VERDURAS ----------
   { id: "calabacin", n: "calabacín", aliases: ["calabacin", "calabacín"], kcal: 17, prot: 1.2, grasa: 0.3, cho: 3.1, fibra: 1, porcionG: 150, tags: [], group: "verdura" },
@@ -130,6 +141,29 @@ const NUTRITION_DB = [
   { id: "fritos_general", n: "fritos / rebozados", aliases: ["frito", "fritos", "rebozado", "rebozados", "empanado", "empanados", "croquetas"], kcal: 290, prot: 8, grasa: 18, cho: 24, fibra: 1.5, porcionG: 100, tags: ["fritura", "graso"] },
   { id: "pizza", n: "pizza", aliases: ["pizza"], kcal: 266, prot: 11, grasa: 10, cho: 33, fibra: 2.3, porcionG: 150, tags: ["gluten", "lactosa", "graso"] },
   { id: "picante_general", n: "salsa/comida picante", aliases: ["picante", "guindilla", "tabasco", "salsa picante"], kcal: 40, prot: 1, grasa: 1, cho: 8, fibra: 1.5, porcionG: 20, tags: ["picante"] },
+  { id: "aceitunas", n: "aceitunas", aliases: ["aceitunas", "olivas"], kcal: 115, prot: 0.8, grasa: 11, cho: 6, fibra: 3.2, porcionG: 20, tags: ["graso"] },
+  { id: "mayonesa", n: "mayonesa", aliases: ["mayonesa", "alioli"], kcal: 680, prot: 1, grasa: 75, cho: 1, fibra: 0, porcionG: 15, tags: ["graso"] },
+  { id: "hummus", n: "hummus", aliases: ["hummus", "humus"], kcal: 166, prot: 7.9, grasa: 9.6, cho: 14, fibra: 6, porcionG: 50, tags: ["fibra_alta", "gas"] },
+  { id: "nata", n: "nata para cocinar", aliases: ["nata", "nata liquida", "nata líquida", "crema de leche"], kcal: 292, prot: 2.1, grasa: 30, cho: 3, fibra: 0, porcionG: 50, tags: ["lactosa", "graso"] },
+  { id: "flan", n: "flan / natillas", aliases: ["flan", "natillas", "crema catalana"], kcal: 150, prot: 3.5, grasa: 5, cho: 22, fibra: 0, porcionG: 100, tags: ["lactosa"] },
+  { id: "gelatina", n: "gelatina", aliases: ["gelatina"], kcal: 62, prot: 1.5, grasa: 0, cho: 14, fibra: 0, porcionG: 100, tags: [] },
+  { id: "cereales_desayuno", n: "cereales de desayuno", aliases: ["cereales de desayuno", "cereales", "corn flakes", "copos de maiz", "copos de maíz"], kcal: 378, prot: 7, grasa: 1, cho: 84, fibra: 3, porcionG: 40, tags: ["gluten"] },
+  { id: "muesli", n: "muesli", aliases: ["muesli", "granola"], kcal: 389, prot: 10, grasa: 12, cho: 61, fibra: 7, porcionG: 40, tags: ["gluten", "fibra_alta"] },
+  { id: "barrita_cereales", n: "barrita de cereales", aliases: ["barrita de cereales", "barrita energetica", "barrita energética"], kcal: 400, prot: 6, grasa: 14, cho: 65, fibra: 4, porcionG: 25, tags: ["gluten"] },
+  { id: "tortilla_patatas", n: "tortilla de patatas", aliases: ["tortilla de patatas", "tortilla de patata", "tortilla española", "tortilla espanola"], kcal: 190, prot: 7, grasa: 13, cho: 10, fibra: 1, porcionG: 180, tags: ["graso"] },
+  { id: "gazpacho", n: "gazpacho / salmorejo", aliases: ["gazpacho", "salmorejo"], kcal: 45, prot: 1, grasa: 2.5, cho: 4, fibra: 1, porcionG: 250, tags: [] },
+  { id: "pure_verduras", n: "puré / crema de verduras", aliases: ["pure de verduras", "puré de verduras", "crema de verduras", "crema de calabacin", "crema de calabacín", "crema de calabaza"], kcal: 45, prot: 1.5, grasa: 2, cho: 6, fibra: 2, porcionG: 300, tags: [] },
+  { id: "caldo", n: "caldo / consomé", aliases: ["caldo", "consome", "consomé", "sopa de pollo", "sopa de verduras"], kcal: 10, prot: 1, grasa: 0.3, cho: 0.8, fibra: 0, porcionG: 250, tags: [] },
+  { id: "lasana", n: "lasaña / canelones", aliases: ["lasana", "lasaña", "canelones"], kcal: 165, prot: 9, grasa: 8, cho: 15, fibra: 1.5, porcionG: 250, tags: ["gluten", "lactosa", "graso"] },
+  { id: "bocadillo_mixto", n: "bocadillo / sándwich", aliases: ["bocadillo", "sandwich", "sándwich", "sandwich mixto"], kcal: 290, prot: 12, grasa: 10, cho: 38, fibra: 2, porcionG: 180, tags: ["gluten"] },
+  { id: "tortitas_dulces", n: "tortitas dulces (pancakes)", aliases: ["tortitas dulces", "pancakes", "panqueques"], kcal: 230, prot: 6, grasa: 7, cho: 36, fibra: 1.5, porcionG: 120, tags: ["gluten"] },
+  { id: "crepe", n: "crep / creps", aliases: ["crep", "creps", "crepe", "crepes"], kcal: 230, prot: 7, grasa: 9, cho: 30, fibra: 1, porcionG: 70, tags: ["gluten"] },
+  { id: "turron", n: "turrón", aliases: ["turron", "turrón"], kcal: 480, prot: 10, grasa: 28, cho: 45, fibra: 3, porcionG: 30, tags: ["graso"] },
+  { id: "crema_cacahuete", n: "crema de cacahuete / mantequilla de cacahuete", aliases: ["crema de cacahuete", "mantequilla de cacahuete", "crema de frutos secos"], kcal: 588, prot: 25, grasa: 50, cho: 20, fibra: 6, porcionG: 15, tags: ["graso", "fibra_alta"] },
+  { id: "pipas", n: "pipas / semillas", aliases: ["pipas", "semillas de girasol", "pipas de girasol"], kcal: 584, prot: 21, grasa: 51, cho: 20, fibra: 8.6, porcionG: 20, tags: ["graso", "fibra_alta"] },
+  { id: "anacardos", n: "anacardos", aliases: ["anacardos", "pistachos"], kcal: 553, prot: 18, grasa: 44, cho: 30, fibra: 3.3, porcionG: 20, tags: ["graso"] },
+  { id: "croqueta_jamon", n: "croquetas", aliases: ["croqueta de jamon", "croqueta de jamón"], kcal: 290, prot: 8, grasa: 18, cho: 24, fibra: 1.5, porcionG: 100, tags: ["fritura", "graso", "gluten", "lactosa"] },
+  { id: "tomate_frito", n: "tomate frito / salsa de tomate", aliases: ["tomate frito", "salsa de tomate", "tomate triturado"], kcal: 70, prot: 1.5, grasa: 3, cho: 9, fibra: 1.5, porcionG: 60, tags: [] },
 
   // ---------- ENTRADAS GENÉRICAS (fallback, solo si no hay un alimento más
   // concreto en el texto) ----------
@@ -149,9 +183,13 @@ const NUTRITION_DB = [
 // Son equivalencias genéricas de cocina, no una medición real.
 const QUANTITY_UNITS = {
   cucharada: 10, cucharadas: 10, cucharadita: 5, cucharaditas: 5,
+  cucharaditas_rasas: 5, cucharada_sopera: 10, cucharadas_soperas: 10, cucharada_rasa: 8, cucharadas_rasas: 8,
   taza: 200, tazas: 200, vaso: 200, vasos: 200,
   loncha: 20, lonchas: 20, rebanada: 30, rebanadas: 30,
   rodaja: 15, rodajas: 15, puñado: 20, puñados: 20,
+  cuenco: 250, cuencos: 250, bol: 250, boles: 250, plato: 300, platos: 300,
+  filete: null, filetes: null, muslo: null, muslos: null, contramuslo: null, contramuslos: null,
+  diente: 5, dientes: 5, pizca: 1, pizcas: 1, chorrito: 5, chorro: 5,
   unidad: null, unidades: null, // null = usa porcionG del propio alimento
   pieza: null, piezas: null,
 };

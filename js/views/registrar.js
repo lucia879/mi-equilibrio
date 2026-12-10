@@ -329,7 +329,36 @@ const ViewRegistrar = (() => {
     };
   }
 
-  return { open, openMealPhotoEntry, openDeposicionRapida, openHidratacionRapida, openValoracionComida };
+  // Añadir/completar ingredientes de una comida YA registrada, sin tener
+  // que volver a registrarla entera (punto 9, dic. 2026): recalcula y
+  // guarda la estimación nutricional con el texto nuevo, igual que si se
+  // hubiera escrito al registrar. Pensado sobre todo para comidas
+  // registradas desde una receta planificada (ver js/views/miDia.js), que
+  // a veces se comen con cambios respecto a la receta original.
+  function openAddDetailsForMeal(mealId, dateISO, currentText) {
+    UI.openModal(`
+      <button class="icon-btn modal-close" id="closeModalBtn">✕</button>
+      <h2>Completar ingredientes</h2>
+      <p class="text-sm text-muted">Añade o corrige lo que realmente comiste (cantidades si las sabes); no hace falta volver a registrar la comida entera.</p>
+      <div class="field"><label>Ingredientes y cantidades</label><textarea id="fDetalleIng" rows="4">${UI.escapeHtml(currentText || "")}</textarea></div>
+      <button class="btn" id="saveDetalleBtn" style="margin-top:8px;">Guardar</button>
+    `);
+    document.getElementById("closeModalBtn").onclick = UI.closeModal;
+    document.getElementById("saveDetalleBtn").onclick = () => {
+      const texto = document.getElementById("fDetalleIng").value;
+      const est = window.Nutrition ? Nutrition.estimateFromText(texto) : null;
+      Store.updateDailyMeal(mealId, { nutritionEstimate: est }, dateISO);
+      const entry = (Store.getDiaryEntries() || []).find((e) => e.mealId === mealId);
+      if (entry) Store.updateDiaryEntry(entry.id, { comidas: texto, nutritionEstimate: est });
+      else Store.addDiaryEntry({ fecha: dateISO, comidas: texto, mealId, nutritionEstimate: est });
+      UI.closeModal();
+      UI.showToast("Ingredientes actualizados");
+      if (Router.getCurrentTab() === "dia") Router.render();
+      if (Router.getCurrentTab() === "informe") Router.render();
+    };
+  }
+
+  return { open, openMealPhotoEntry, openDeposicionRapida, openHidratacionRapida, openValoracionComida, showMealResultPanel, openAddDetailsForMeal };
 })();
 
 window.ViewRegistrar = ViewRegistrar;
